@@ -6,212 +6,180 @@
 
 **Independent Open-Source Language Model Research — Built From Scratch**
 
-Building an original Russian-focused Large Language Model from zero pretrained weights:<br/>
-custom Transformer architecture, BPE tokenizer, 7B-token training pipeline, and native `.pt` / `.gguf` inference.
+Original Russian-focused language models trained from zero pretrained weights:<br/>
+custom Transformer architecture, lossless BPE tokenizer, Pretrain + anti-overfit SFT, and local `.pt` / `.gguf` inference.
 
 <p>
-  <a href="https://github.com/nvmook/QorGPT/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-16A34A?style=flat-square" alt="MIT License" /></a>
-  <img src="https://img.shields.io/badge/Parameters-349.5M-8B5CF6?style=flat-square" alt="349.5M Parameters" />
-  <img src="https://img.shields.io/badge/Target_Corpus-7B_Tokens-6366F1?style=flat-square" alt="7B Tokens" />
-  <img src="https://img.shields.io/badge/Context-1024-0EA5E9?style=flat-square" alt="Context 1024" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-16A34A?style=flat-square" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/First_Model-1_Luna_1M-8B5CF6?style=flat-square" alt="1 Luna 1M Parameters" />
+  <img src="https://img.shields.io/badge/Target-350M_Roadmap-6366F1?style=flat-square" alt="350M Roadmap" />
   <img src="https://img.shields.io/badge/Formats-.PT_%7C_.GGUF-EE4C2C?style=flat-square" alt="PT and GGUF" />
 </p>
 
-<p>
-  <a href="#about">About</a> •
-  <a href="#architecture">Architecture</a> •
-  <a href="#training">Training Pipeline</a> •
-  <a href="#formats">Formats</a> •
-  <a href="#roadmap">Roadmap</a> •
-  <a href="#goals">Goals</a> •
-  <a href="#contributing">Contributing</a>
-</p>
-
-<p>
-  <a href="https://github.com/nvmook/QorGPT/releases"><img src="https://img.shields.io/badge/Download-Releases-8B5CF6?style=for-the-badge&logo=github&logoColor=white" alt="Releases" /></a>
-  &nbsp;
-  <a href="https://github.com/nvmook/QorGPT/issues"><img src="https://img.shields.io/badge/Report-Issue-1F2937?style=for-the-badge&logo=github&logoColor=white" alt="Issues" /></a>
-</p>
-
 </div>
 
 ---
 
-<a id="about"></a>
+## About
 
-## ◈ About the Project
+**QorGPT** is an independent open-source project building original Russian language models from scratch — no pretrained teacher weights, no hidden fine-tunes of third-party checkpoints.
 
-**QorGPT** is an independent open-source AI research initiative focused on designing and training an original Large Language Model (**LLM**) completely from scratch.
+The first milestone is **1 Luna** — a tiny experimental model with **exactly 1,001,152 parameters**, designed to hold a minimal coherent Russian conversation while staying resistant to overfitting and template-memorized answers.
 
-The project explores compute-efficient language modeling with a primary focus on **Russian language understanding**, **code generation**, **structured reasoning**, and **natural conversational AI**.
+| Model | Codename | Parameters | Layers × Dim | Attention | Vocabulary | Context | Status |
+| --- | --- | ---: | --- | --- | ---: | ---: | --- |
+| `1-luna` | **1 Luna** | **1,001,152** | 5 × 128 | GQA 4 / 2, QK-Norm, RoPE | 2,048 QorBPE | 384 | **Implemented, training via Kaggle GPU** |
+| `2-eclipse` | 2 Eclipse | ~15M | 8 × 384 | GQA 8 / 4 | 8,192 QorBPE | 512 | Planned preset |
+| `qorgpt-350m` | QorGPT-350M | 349.5M | 25 × 1,024 | GQA 16 / 4 | 16,384 QorBPE | 1,024 | Long-term target |
 
-> [!NOTE]
-> Unlike fine-tunes built on top of existing third-party checkpoints, **QorGPT** develops its own model graph, custom `16,384`-token BPE vocabulary, data curation pipeline, and export tooling from the ground up.
+### Why 1 Luna can speak at 1M parameters
 
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <h4>◉ Core Research</h4>
-      <ul>
-        <li>Custom decoder-only Transformer architecture</li>
-        <li>Dedicated Russian + code BPE tokenizer</li>
-        <li>Compute-efficient 7B-token pretraining</li>
-        <li>Supervised fine-tuning (SFT) &amp; alignment</li>
-      </ul>
-    </td>
-    <td width="50%" valign="top">
-      <h4>◉ Target Capabilities</h4>
-      <ul>
-        <li>Fluent Russian text understanding &amp; generation</li>
-        <li>Multi-turn conversational dialogue</li>
-        <li>Programming &amp; code synthesis</li>
-        <li>Portable local inference (<code>.pt</code> &amp; <code>.gguf</code>)</li>
-      </ul>
-    </td>
-  </tr>
-</table>
+- **Deep-and-narrow budget**: 74% of parameters are in layers (5 × 128 dim, SwiGLU 256), not an oversized embedding table; weights are tied between `tok` and `head`.
+- **Compact lossless tokenizer**: 2,048-token QorBPE trained on Russian prose, Wikipedia intros, and dialogues keeps the softmax easy for a micro-model while preserving punctuation, newlines, and code.
+- **Large clean Pretrain stream**: 100M unique readable Russian tokens (FineWeb-2 RU + Wikipedia RU lead paragraphs + live dialogue flow) with Bloom deduplication — ~100 tokens per parameter, so simple memorization cannot explain validation loss.
+- **Anti-template SFT**: 65k conversations with deduplication by both question prefix and answer prefix, masked prompt loss (only answers contribute), 5% dropout, 0.05 label smoothing, 20% Pretrain Replay, live sample logging, and early stopping on held-out `val_loss`.
+- **Min-p decoding**: `temp=0.65`, `min_p=0.08`, `top_k=40`, `top_p=0.90`, frequency/presence penalties and blocked `<unused_*>` / service tokens — reduces tail syllable salad without collapsing into greedy repetition.
 
 ---
 
-<a id="architecture"></a>
+## Architecture
 
-## ◈ Model Architecture
+| Specification | 1 Luna |
+| --- | --- |
+| Architecture | Decoder-only Transformer |
+| Parameters | **1,001,152** |
+| Layers | 5 |
+| Hidden dimension | 128 |
+| Attention | 4 query heads / 2 KV heads (GQA), QK-Norm, RoPE |
+| FFN | SwiGLU, hidden 256 |
+| Context length | 384 tokens |
+| Vocabulary | 2,048 (custom QorBPE v2) |
+| Weight tying | Yes (`tok.weight == head.weight`) |
+| Norm | RMSNorm |
 
-<div align="center">
-
-| Specification | Configuration |
-| :--- | :--- |
-| **Architecture** | Decoder-only Transformer |
-| **Parameters** | `349.5M` |
-| **Layers** | `25` |
-| **Hidden Dimension** | `1,024` |
-| **Attention Heads** | `16` |
-| **Context Length** | `1,024` tokens |
-| **Vocabulary Size** | `16,384` tokens |
-| **Tokenizer** | Custom Byte-Pair Encoding (`BPE`) |
-| **Pretraining Target** | `7B` tokens |
-
-</div>
+All models live in `qorgpt/model.py` (`MODEL_PRESETS`). Export targets GGUF (`qwen3` architecture keys) for `llama.cpp`, Ollama, LM Studio, and PocketPal AI.
 
 ---
 
-<a id="training"></a>
+## Training Pipeline (Kaggle GPU + GitHub Actions)
 
-## ◈ Training Pipeline
+The full pipeline runs in one Kaggle GPU kernel (2× Tesla T4), orchestrated by GitHub Actions:
 
-### End-to-End Workflow
+1. **Data build** (`qorgpt/data.py`) — streams Russian datasets with `HF_TOKEN`, trains QorBPE (2,048), writes `tokens.bin` (`uint16`) and `sft.jsonl`.
+2. **Pretrain** (`qorgpt/train.py --stage pretrain`) — autoregressive LM on 100M tokens, AdamW with weight decay 0.08, warmup + cosine LR, best `val_loss` checkpoint.
+3. **SFT** (`qorgpt/train.py --stage sft`) — assistant-only loss, dropout, label smoothing, 20% Pretrain Replay, early stopping, live samples.
+4. **Eval** (`qorgpt/eval_chat.py`) — non-empty rate, unique openings, Distinct-2/3, Cyrillic purity.
+5. **Export** (`qorgpt/export_gguf.py`) — `model.pt`, `bpe.json`, `qorgpt-1-luna-q8_0.gguf`, `qorgpt-1-luna-f16.gguf`, `Modelfile`.
 
-```mermaid
-flowchart LR
-    A["Raw Corpora (RU + Code)"] --> B["Filtering & Dedup"]
-    B --> C["Custom BPE (16,384)"]
-    C --> D["Pretraining (349.5M / 7B tok)"]
-    D --> E["Supervised Fine-Tuning"]
-    E --> F["PyTorch (.pt) & GGUF (.gguf)"]
+### Run workflow
+
+Add repository secrets in **Settings → Secrets and variables → Actions**:
+
+- `KAGGLE_JSON` — contents of `kaggle.json` (or `KAGGLE_USERNAME` + `KAGGLE_KEY`, or `KAGGLE_API_TOKEN`),
+- `HF_TOKEN` — Hugging Face token (faster authenticated dataset streaming, optional HF Hub dataset/model cache and uploads).
+
+Then trigger:
+
+```powershell
+gh workflow run train_1luna.yml --repo nvmook/QorGPT `
+  -f preset=1-luna `
+  -f target_tokens=100000000 `
+  -f sft_conversations=65000 `
+  -f pretrain_steps=4000 `
+  -f sft_steps=1500 `
+  -f batch=32 `
+  -f grad_accum=2
 ```
 
-### Planned Pretraining Corpus Composition (`7B` Tokens)
+Watch progress:
 
-| Data Source | Domain | Distribution | Share |
-| :--- | :--- | :--- | ---: |
-| **FineWeb-2 RU** | Filtered Russian web prose | `██████████████░░░░░░` | **69%** |
-| **Wikipedia RU** | Encyclopedic knowledge | `███░░░░░░░░░░░░░░░░░` | **12%** |
-| **Wikisource RU** | Classical literature &amp; texts | `██░░░░░░░░░░░░░░░░░░` | **10%** |
-| **Q&amp;A Datasets** | Structured instructions &amp; dialogue | `█░░░░░░░░░░░░░░░░░░░` | **7%** |
-| **Books** | Long-form narrative prose | `░░░░░░░░░░░░░░░░░░░░` | **2%** |
+```powershell
+gh run list --repo nvmook/QorGPT --limit 5
+gh run watch <RUN_ID> --repo nvmook/QorGPT
+```
 
-### Pipeline Stages
-
-1. **Dataset Collection &amp; Preprocessing** — streaming acquisition, quality filtering, and deduplication.
-2. **Tokenizer Training** — building a lossless `16,384`-token BPE vocabulary tailored to Cyrillic and code.
-3. **Model Initialization** — configuring the 25-layer, 1024-dim (`349.5M`) Transformer graph.
-4. **Large-Scale Pretraining** — autoregressive language modeling across the `7B`-token target mix.
-5. **Supervised Fine-Tuning (SFT)** — instruction following, multi-turn dialogue, and coding tasks.
-6. **Evaluation &amp; Export** — benchmarking generalization and packaging quantized `.gguf` / `.pt` artifacts.
+Optional inputs: `hf_dataset_repo` (cache corpus on HF Hub), `hf_model_repo` (upload release to HF Hub), `release_tag` (default `v0.1.<run_number>-1-luna`). The workflow publishes a GitHub Release with `model.pt`, `bpe.json`, GGUF files, `Modelfile`, `eval_chat.json`, and release notes.
 
 ---
 
-<a id="formats"></a>
+## Local Usage
 
-## ◈ Technology &amp; Formats
+### Local dataset + CPU smoke run
 
-<table>
-  <tr>
-    <td align="center" width="50%" valign="top">
-      <h4>PyTorch Checkpoints</h4>
-      <p>
-        <img src="https://img.shields.io/badge/.PT-Training_%26_Research-EE4C2C?style=for-the-badge&logo=pytorch&logoColor=white" alt="PyTorch" />
-      </p>
-      <p>Native architecture research, pretraining, fine-tuning, and evaluation.</p>
-    </td>
-    <td align="center" width="50%" valign="top">
-      <h4>GGUF Quantized Weights</h4>
-      <p>
-        <img src="https://img.shields.io/badge/.GGUF-Local_Inference-8B5CF6?style=for-the-badge" alt="GGUF" />
-      </p>
-      <p>Fast CPU / GPU / mobile inference in <code>llama.cpp</code>, Ollama, LM Studio, and PocketPal AI.</p>
-    </td>
-  </tr>
-</table>
+```powershell
+pip install -r requirements.txt
+python build_data.py --preset 1-luna --out-dir data/1luna --target-tokens 100000000
+python train.py --stage pretrain --preset 1-luna --tokens-bin data/1luna/tokens.bin --out checkpoints/pretrain --steps 4000
+python train.py --stage sft --preset 1-luna --ckpt checkpoints/pretrain --out checkpoints/sft --sft-jsonl data/1luna/sft.jsonl --replay-bin data/1luna/tokens.bin --steps 1500
+```
+
+### Chat from PyTorch release
+
+After downloading a release folder (containing `model.pt` and `bpe.json`):
+
+```powershell
+python chat.py --ckpt path/to/release
+```
+
+One-shot prompt:
+
+```powershell
+python chat.py --ckpt path/to/release --prompt "Привет! Как дела?"
+```
+
+Or via module:
+
+```powershell
+python -m qorgpt.infer --ckpt path/to/release --prompt "Кто ты?"
+```
+
+### GGUF in Ollama
+
+```powershell
+ollama create qorgpt-1luna -f Modelfile
+ollama run qorgpt-1luna
+```
 
 ---
 
-<a id="roadmap"></a>
+## Repository Layout
 
-## ◈ Development Roadmap
+| Path | Purpose |
+| --- | --- |
+| `qorgpt/model.py` | HighLLM-style decoder: RMSNorm, QK-Norm, RoPE, GQA, SwiGLU, KV-Cache, presets |
+| `qorgpt/tokenizer.py` | Lossless QorBPE v2 (2,048 vocab for 1 Luna) |
+| `qorgpt/data.py` | Readability filter, Bloom dedup, streaming HF datasets, anti-template SFT builder |
+| `qorgpt/train.py` | Pretrain + anti-overfit SFT with DDP (`torchrun`) |
+| `qorgpt/infer.py` | KV-Cache generation, min-p sampling, interactive chat |
+| `qorgpt/eval_chat.py` | Conversation quality and anti-template metrics |
+| `qorgpt/export_gguf.py` | `.pt` → GGUF (Q8_0 / F16) + Ollama Modelfile |
+| `build_data.py` / `train.py` / `chat.py` | CLI entry points |
+| `kaggle_pipeline.py` / `kaggle_runner.py` | Kaggle GPU pipeline and GitHub Actions orchestrator |
+| `.github/workflows/train_1luna.yml` | One-click Kaggle GPU train + GitHub Release |
+| `assets/logo.svg`, `README.md`, `LICENSE` | Branding and documentation |
+
+---
+
+## Roadmap
 
 | Stage | Milestone | Status |
-| :---: | :--- | :---: |
-| `01` | Transformer architecture design (`349.5M`) | 🗓️ Planned |
-| `02` | Custom `16,384` BPE tokenizer | 🗓️ Planned |
-| `03` | `7B`-token dataset curation &amp; preprocessing | 🗓️ Planned |
-| `04` | Base model pretraining | 🗓️ Planned |
-| `05` | Supervised fine-tuning (dialogue &amp; code) | 🗓️ Planned |
-| `06` | Benchmark &amp; quality evaluation | 🗓️ Planned |
-| `07` | Public PyTorch (`.pt`) &amp; `.gguf` release | 🗓️ Planned |
+| :---: | --- | :---: |
+| `01` | 1 Luna architecture (1,001,152 params) | ✅ Done |
+| `02` | QorBPE 2,048 tokenizer + anti-template data pipeline | ✅ Done |
+| `03` | Kaggle GPU pipeline + GitHub Actions workflow + GGUF export | ✅ Done |
+| `04` | First 1 Luna training run & release | 🚀 Triggered |
+| `05` | 2 Eclipse (~15M) and QorGPT-350M (349.5M) pretraining | Planned |
 
 ---
 
-<a id="goals"></a>
+## License
 
-## ◈ Project Goals
-
-- **Independence** — train an original language model from scratch without relying on existing pretrained weights.
-- **Efficiency** — maximize linguistic and coding quality per parameter on accessible hardware.
-- **Accessibility** — ship compact weights ready for local desktops, laptops, and mobile devices via GGUF.
-- **Transparency** — document architecture choices, data composition, training scripts, and evaluation results openly.
-- **Innovation** — explore modern architectural improvements in sub-500M Russian language models.
-
----
-
-<a id="contributing"></a>
-
-## ◈ Contributing
-
-Contributions, ideas, and research discussions are welcome! Whether your focus is model architecture, data engineering, tokenization, or inference optimization:
-
-1. Open an [Issue](https://github.com/nvmook/QorGPT/issues) to discuss bugs, ideas, or architectural proposals.
-2. Submit a [Pull Request](https://github.com/nvmook/QorGPT/pulls) with clear descriptions and reproducible changes.
-3. Share benchmark insights and training experiments.
-
----
-
-<a id="license"></a>
-
-## ◈ License
-
-**QorGPT** is released under the **MIT License**. See [LICENSE](LICENSE) for full license text.
-
----
+**QorGPT** is released under the **MIT License**. See [LICENSE](LICENSE) for full text.
 
 <div align="center">
 
 **QorGPT** — *Built from scratch. Trained with purpose. Open by design.*
 
-<p>
-  <a href="https://github.com/nvmook/QorGPT"><img src="https://img.shields.io/badge/GitHub-nvmook%2FQorGPT-181717?style=for-the-badge&logo=github&logoColor=white" alt="GitHub Repo" /></a>
-</p>
-
-<sub>Independent Open-Source AI Research Project · © 2026 nvmook</sub>
+<sub>Independent Open-Source AI Research Project © 2026 nvmook</sub>
 
 </div>

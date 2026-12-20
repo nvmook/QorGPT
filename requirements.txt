@@ -1,0 +1,7 @@
+torch>=2.1.0
+numpy>=1.26.0
+datasets>=2.19.0
+huggingface_hub>=0.23.0
+gguf>=0.10.0,<0.18.0
+six>=1.16.0
+kaggle>=1.6.0
