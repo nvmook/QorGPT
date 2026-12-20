@@ -1,215 +1,217 @@
-<div align="center"><img src="https://img.shields.io/badge/QorGPT-8B5CF6?style=for-the-badge&labelColor=111827" /><h1>QorGPT</h1><h3>Independent Open-Source Language Model Research</h3><p>
-Building an original language model from scratch, focused on Russian language understanding, coding, and intelligent conversation.
-</p><br><a href="#about">ABOUT</a>   •  
-<a href="#architecture">ARCHITECTURE</a>   •  
-<a href="#training">TRAINING</a>   •  
-<a href="#roadmap">ROADMAP</a>
+<div align="center">
 
-<br><br>
+<img src="assets/logo.svg" width="112" height="112" alt="QorGPT Logo" />
 
-<a href="https://github.com/YOUR_USERNAME/QorGPT/releases">
-<img src="https://img.shields.io/badge/DOWNLOAD-RELEASES-8B5CF6?style=for-the-badge" />
-</a>
-<a href="https://github.com/YOUR_USERNAME/QorGPT/issues">
-<img src="https://img.shields.io/badge/REPORT-ISSUE-252525?style=for-the-badge" />
-</a>
-<a href="https://github.com/YOUR_USERNAME/QorGPT/blob/main/LICENSE">
-<img src="https://img.shields.io/badge/LICENSE-MIT-16A34A?style=for-the-badge" />
-</a></div>---
+# QorGPT
+
+**Independent Open-Source Language Model Research — Built From Scratch**
+
+Building an original Russian-focused Large Language Model from zero pretrained weights:<br/>
+custom Transformer architecture, BPE tokenizer, 7B-token training pipeline, and native `.pt` / `.gguf` inference.
+
+<p>
+  <a href="https://github.com/nvmook/QorGPT/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-16A34A?style=flat-square" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/Parameters-349.5M-8B5CF6?style=flat-square" alt="349.5M Parameters" />
+  <img src="https://img.shields.io/badge/Target_Corpus-7B_Tokens-6366F1?style=flat-square" alt="7B Tokens" />
+  <img src="https://img.shields.io/badge/Context-1024-0EA5E9?style=flat-square" alt="Context 1024" />
+  <img src="https://img.shields.io/badge/Formats-.PT_%7C_.GGUF-EE4C2C?style=flat-square" alt="PT and GGUF" />
+</p>
+
+<p>
+  <a href="#about">About</a> •
+  <a href="#architecture">Architecture</a> •
+  <a href="#training">Training Pipeline</a> •
+  <a href="#formats">Formats</a> •
+  <a href="#roadmap">Roadmap</a> •
+  <a href="#goals">Goals</a> •
+  <a href="#contributing">Contributing</a>
+</p>
+
+<p>
+  <a href="https://github.com/nvmook/QorGPT/releases"><img src="https://img.shields.io/badge/Download-Releases-8B5CF6?style=for-the-badge&logo=github&logoColor=white" alt="Releases" /></a>
+  &nbsp;
+  <a href="https://github.com/nvmook/QorGPT/issues"><img src="https://img.shields.io/badge/Report-Issue-1F2937?style=for-the-badge&logo=github&logoColor=white" alt="Issues" /></a>
+</p>
+
+</div>
+
+---
 
 <a id="about"></a>
 
-◈ About the Project
+## ◈ About the Project
 
-QorGPT is an independent open-source AI research project focused on developing an original Large Language Model (LLM) from scratch.
+**QorGPT** is an independent open-source AI research initiative focused on designing and training an original Large Language Model (**LLM**) completely from scratch.
 
-The project is designed to explore efficient language model development, with a primary focus on Russian-language capabilities, programming, text generation, and conversational AI.
+The project explores compute-efficient language modeling with a primary focus on **Russian language understanding**, **code generation**, **structured reasoning**, and **natural conversational AI**.
 
-Unlike projects built on top of existing pretrained models, QorGPT aims to develop its own model architecture, tokenizer, and complete training pipeline.
+> [!NOTE]
+> Unlike fine-tunes built on top of existing third-party checkpoints, **QorGPT** develops its own model graph, custom `16,384`-token BPE vocabulary, data curation pipeline, and export tooling from the ground up.
 
 <table>
-<tr>
-<td width="50%" valign="top">◉ Research
+  <tr>
+    <td width="50%" valign="top">
+      <h4>◉ Core Research</h4>
+      <ul>
+        <li>Custom decoder-only Transformer architecture</li>
+        <li>Dedicated Russian + code BPE tokenizer</li>
+        <li>Compute-efficient 7B-token pretraining</li>
+        <li>Supervised fine-tuning (SFT) &amp; alignment</li>
+      </ul>
+    </td>
+    <td width="50%" valign="top">
+      <h4>◉ Target Capabilities</h4>
+      <ul>
+        <li>Fluent Russian text understanding &amp; generation</li>
+        <li>Multi-turn conversational dialogue</li>
+        <li>Programming &amp; code synthesis</li>
+        <li>Portable local inference (<code>.pt</code> &amp; <code>.gguf</code>)</li>
+      </ul>
+    </td>
+  </tr>
+</table>
 
-- Transformer architecture
-- Custom BPE tokenizer
-- Efficient pretraining
-- Supervised fine-tuning
-
-</td>
-<td width="50%" valign="top">◉ Capabilities
-
-- Russian language
-- Intelligent dialogue
-- Code generation
-- Text understanding
-
-</td>
-</tr>
-</table>---
+---
 
 <a id="architecture"></a>
 
-◈ Model Architecture
+## ◈ Model Architecture
 
-<div align="center">Specification| Configuration
-Architecture| Transformer
-Parameters| 349.5M
-Layers| 25
-Hidden Dimension| 1024
-Attention Heads| 16
-Context Length| 1024
-Vocabulary| 16,384
-Tokenizer| BPE
-Pretraining Target| 7B tokens
+<div align="center">
 
-</div>---
+| Specification | Configuration |
+| :--- | :--- |
+| **Architecture** | Decoder-only Transformer |
+| **Parameters** | `349.5M` |
+| **Layers** | `25` |
+| **Hidden Dimension** | `1,024` |
+| **Attention Heads** | `16` |
+| **Context Length** | `1,024` tokens |
+| **Vocabulary Size** | `16,384` tokens |
+| **Tokenizer** | Custom Byte-Pair Encoding (`BPE`) |
+| **Pretraining Target** | `7B` tokens |
+
+</div>
+
+---
 
 <a id="training"></a>
 
-◈ Training Pipeline
+## ◈ Training Pipeline
 
-Planned training corpus composition
+### End-to-End Workflow
+
+```mermaid
+flowchart LR
+    A["Raw Corpora (RU + Code)"] --> B["Filtering & Dedup"]
+    B --> C["Custom BPE (16,384)"]
+    C --> D["Pretraining (349.5M / 7B tok)"]
+    D --> E["Supervised Fine-Tuning"]
+    E --> F["PyTorch (.pt) & GGUF (.gguf)"]
+```
+
+### Planned Pretraining Corpus Composition (`7B` Tokens)
+
+| Data Source | Domain | Distribution | Share |
+| :--- | :--- | :--- | ---: |
+| **FineWeb-2 RU** | Filtered Russian web prose | `██████████████░░░░░░` | **69%** |
+| **Wikipedia RU** | Encyclopedic knowledge | `███░░░░░░░░░░░░░░░░░` | **12%** |
+| **Wikisource RU** | Classical literature &amp; texts | `██░░░░░░░░░░░░░░░░░░` | **10%** |
+| **Q&amp;A Datasets** | Structured instructions &amp; dialogue | `█░░░░░░░░░░░░░░░░░░░` | **7%** |
+| **Books** | Long-form narrative prose | `░░░░░░░░░░░░░░░░░░░░` | **2%** |
+
+### Pipeline Stages
+
+1. **Dataset Collection &amp; Preprocessing** — streaming acquisition, quality filtering, and deduplication.
+2. **Tokenizer Training** — building a lossless `16,384`-token BPE vocabulary tailored to Cyrillic and code.
+3. **Model Initialization** — configuring the 25-layer, 1024-dim (`349.5M`) Transformer graph.
+4. **Large-Scale Pretraining** — autoregressive language modeling across the `7B`-token target mix.
+5. **Supervised Fine-Tuning (SFT)** — instruction following, multi-turn dialogue, and coding tasks.
+6. **Evaluation &amp; Export** — benchmarking generalization and packaging quantized `.gguf` / `.pt` artifacts.
+
+---
+
+<a id="formats"></a>
+
+## ◈ Technology &amp; Formats
 
 <table>
-<tr>
-<td width="75%">FineWeb-2 RU
-
-</td>
-<td align="right">69%
-
-</td>
-</tr>
-<tr>
-<td colspan="2"><img src="https://img.shields.io/badge/-%20-8B5CF6?style=flat-square&labelColor=8B5CF6" width="69%" height="8" /></td>
-</tr>
-<tr>
-<td>**Wikipedia**</td>
-<td align="right">**12%**</td>
-</tr>
-<tr>
-<td>**Wikisource**</td>
-<td align="right">**10%**</td>
-</tr>
-<tr>
-<td>**Q&A Datasets**</td>
-<td align="right">**7%**</td>
-</tr>
-<tr>
-<td>**Books**</td>
-<td align="right">**2%**</td>
-</tr>
-</table>The training pipeline is intended to include:
-
-1. Dataset collection and preprocessing.
-2. Tokenizer training.
-3. Model initialization.
-4. Large-scale pretraining.
-5. Supervised fine-tuning.
-6. Evaluation and optimization.
+  <tr>
+    <td align="center" width="50%" valign="top">
+      <h4>PyTorch Checkpoints</h4>
+      <p>
+        <img src="https://img.shields.io/badge/.PT-Training_%26_Research-EE4C2C?style=for-the-badge&logo=pytorch&logoColor=white" alt="PyTorch" />
+      </p>
+      <p>Native architecture research, pretraining, fine-tuning, and evaluation.</p>
+    </td>
+    <td align="center" width="50%" valign="top">
+      <h4>GGUF Quantized Weights</h4>
+      <p>
+        <img src="https://img.shields.io/badge/.GGUF-Local_Inference-8B5CF6?style=for-the-badge" alt="GGUF" />
+      </p>
+      <p>Fast CPU / GPU / mobile inference in <code>llama.cpp</code>, Ollama, LM Studio, and PocketPal AI.</p>
+    </td>
+  </tr>
+</table>
 
 ---
 
-◈ Technology & Formats
+<a id="roadmap"></a>
 
-<table>
-<tr>
-<td align="center" width="50%">PyTorch
+## ◈ Development Roadmap
 
-<img src="https://img.shields.io/badge/.PT-Training%20%26%20Research-EE4C2C?style=for-the-badge" />Model development, experimentation and training.
-
-</td>
-<td align="center" width="50%">GGUF
-
-<img src="https://img.shields.io/badge/.GGUF-Local%20Inference-8B5CF6?style=for-the-badge" />Optimized model distribution and local inference.
-
-</td>
-</tr>
-</table>---
-
-◈ Development Roadmap
-
-<table>
-<tr>
-<th>Stage</th>
-<th>Task</th>
-<th>Status</th>
-</tr>
-<tr>
-<td>01</td>
-<td>Architecture development</td>
-<td>Planned</td>
-</tr>
-<tr>
-<td>02</td>
-<td>Custom tokenizer</td>
-<td>Planned</td>
-</tr>
-<tr>
-<td>03</td>
-<td>Dataset preparation</td>
-<td>Planned</td>
-</tr>
-<tr>
-<td>04</td>
-<td>Pretraining</td>
-<td>Planned</td>
-</tr>
-<tr>
-<td>05</td>
-<td>Supervised fine-tuning</td>
-<td>Planned</td>
-</tr>
-<tr>
-<td>06</td>
-<td>Model evaluation</td>
-<td>Planned</td>
-</tr>
-<tr>
-<td>07</td>
-<td>GGUF / PyTorch release</td>
-<td>Planned</td>
-</tr>
-</table>---
-
-◈ Project Goals
-
-- Independence — build an original model without existing pretrained weights.
-- Efficiency — investigate compute-efficient training techniques.
-- Accessibility — make model research and deployment accessible.
-- Transparency — publish source code, training methodology and model weights.
-- Innovation — explore the capabilities of compact language models.
+| Stage | Milestone | Status |
+| :---: | :--- | :---: |
+| `01` | Transformer architecture design (`349.5M`) | 🗓️ Planned |
+| `02` | Custom `16,384` BPE tokenizer | 🗓️ Planned |
+| `03` | `7B`-token dataset curation &amp; preprocessing | 🗓️ Planned |
+| `04` | Base model pretraining | 🗓️ Planned |
+| `05` | Supervised fine-tuning (dialogue &amp; code) | 🗓️ Planned |
+| `06` | Benchmark &amp; quality evaluation | 🗓️ Planned |
+| `07` | Public PyTorch (`.pt`) &amp; `.gguf` release | 🗓️ Planned |
 
 ---
 
-◈ Contributing
+<a id="goals"></a>
 
-Contributions to QorGPT are welcome.
+## ◈ Project Goals
 
-Whether you're interested in machine learning, data engineering, model architecture, or optimization, your contributions can help advance the project.
-
-- Open an issue.
-- Submit a pull request.
-- Share research and suggestions.
-
----
-
-◈ License
-
-QorGPT is distributed under the MIT License.
-
-See "LICENSE" (LICENSE) for details.
+- **Independence** — train an original language model from scratch without relying on existing pretrained weights.
+- **Efficiency** — maximize linguistic and coding quality per parameter on accessible hardware.
+- **Accessibility** — ship compact weights ready for local desktops, laptops, and mobile devices via GGUF.
+- **Transparency** — document architecture choices, data composition, training scripts, and evaluation results openly.
+- **Innovation** — explore modern architectural improvements in sub-500M Russian language models.
 
 ---
 
-<div align="center"><img src="https://img.shields.io/badge/BUILT%20FROM-SCRATCH-8B5CF6?style=for-the-badge" /><h2>QorGPT</h2>Built from scratch. Trained with purpose. Open by design.
+<a id="contributing"></a>
 
-<br><a href="https://github.com/YOUR_USERNAME/QorGPT">
-<img src="https://img.shields.io/badge/VIEW%20SOURCE-GitHub-181717?style=for-the-badge&logo=github" />
-</a><br><br>
+## ◈ Contributing
 
-<sub>Independent AI Research Project · 2026</sub>
+Contributions, ideas, and research discussions are welcome! Whether your focus is model architecture, data engineering, tokenization, or inference optimization:
 
-</div>
+1. Open an [Issue](https://github.com/nvmook/QorGPT/issues) to discuss bugs, ideas, or architectural proposals.
+2. Submit a [Pull Request](https://github.com/nvmook/QorGPT/pulls) with clear descriptions and reproducible changes.
+3. Share benchmark insights and training experiments.
+
+---
+
+<a id="license"></a>
+
+## ◈ License
+
+**QorGPT** is released under the **MIT License**. See [LICENSE](LICENSE) for full license text.
+
+---
+
+<div align="center">
+
+**QorGPT** — *Built from scratch. Trained with purpose. Open by design.*
+
+<p>
+  <a href="https://github.com/nvmook/QorGPT"><img src="https://img.shields.io/badge/GitHub-nvmook%2FQorGPT-181717?style=for-the-badge&logo=github&logoColor=white" alt="GitHub Repo" /></a>
+</p>
+
+<sub>Independent Open-Source AI Research Project · © 2026 nvmook</sub>
 
 </div>

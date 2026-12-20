@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="120" height="120" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="16" y1="12" x2="144" y2="148" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E1B4B"/>
+      <stop offset="55%" stop-color="#311068"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="ringGrad" x1="36" y1="32" x2="126" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#C4B5FD"/>
+      <stop offset="50%" stop-color="#8B5CF6"/>
+      <stop offset="100%" stop-color="#6366F1"/>
+    </linearGradient>
+    <linearGradient id="accentGrad" x1="80" y1="78" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A78BFA"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Outer squircle -->
+  <rect x="10" y="10" width="140" height="140" rx="34" fill="url(#bgGrad)" stroke="url(#ringGrad)" stroke-width="3.5"/>
+
+  <!-- Subtle inner grid orbit -->
+  <circle cx="80" cy="78" r="50" stroke="#8B5CF6" stroke-opacity="0.22" stroke-width="1.5" stroke-dasharray="5 5"/>
+
+  <!-- Stylized Q ring -->
+  <circle cx="80" cy="76" r="33" stroke="url(#ringGrad)" stroke-width="11" stroke-linecap="round"/>
+
+  <!-- Inner neural core -->
+  <circle cx="80" cy="76" r="11" fill="url(#accentGrad)"/>
+
+  <!-- Neural spokes -->
+  <line x1="80" y1="43" x2="80" y2="65" stroke="#C4B5FD" stroke-width="2.5" stroke-opacity="0.7"/>
+  <line x1="47" y1="76" x2="69" y2="76" stroke="#C4B5FD" stroke-width="2.5" stroke-opacity="0.7"/>
+  <line x1="91" y1="76" x2="113" y2="76" stroke="#C4B5FD" stroke-width="2.5" stroke-opacity="0.7"/>
+
+  <!-- Q tail / vector ray -->
+  <path d="M97 93 L122 118" stroke="url(#accentGrad)" stroke-width="11" stroke-linecap="round"/>
+  <circle cx="124" cy="120" r="5.5" fill="#38BDF8"/>
+</svg>
