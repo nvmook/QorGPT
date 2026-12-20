@@ -1,176 +1,215 @@
-⚡ QorGPT
+<div align="center"><img src="https://img.shields.io/badge/QorGPT-8B5CF6?style=for-the-badge&labelColor=111827" /><h1>QorGPT</h1><h3>Independent Open-Source Language Model Research</h3><p>
+Building an original language model from scratch, focused on Russian language understanding, coding, and intelligent conversation.
+</p><br><a href="#about">ABOUT</a>   •  
+<a href="#architecture">ARCHITECTURE</a>   •  
+<a href="#training">TRAINING</a>   •  
+<a href="#roadmap">ROADMAP</a>
 
-<div align="center">An Open-Source Language Model Built From Scratch
+<br><br>
 
-Independent LLM research focused on Russian language, coding, and intelligent conversation.
+<a href="https://github.com/YOUR_USERNAME/QorGPT/releases">
+<img src="https://img.shields.io/badge/DOWNLOAD-RELEASES-8B5CF6?style=for-the-badge" />
+</a>
+<a href="https://github.com/YOUR_USERNAME/QorGPT/issues">
+<img src="https://img.shields.io/badge/REPORT-ISSUE-252525?style=for-the-badge" />
+</a>
+<a href="https://github.com/YOUR_USERNAME/QorGPT/blob/main/LICENSE">
+<img src="https://img.shields.io/badge/LICENSE-MIT-16A34A?style=for-the-badge" />
+</a></div>---
 
-""Project" (https://img.shields.io/badge/Project-QorGPT-8A2BE2?style=for-the-badge)" (https://github.com/YOUR_USERNAME/QorGPT)
-""Status" (https://img.shields.io/badge/Status-In%20Development-orange?style=for-the-badge)" (#roadmap)
-""License" (https://img.shields.io/badge/License-MIT-green?style=for-the-badge)" (LICENSE)
+<a id="about"></a>
 
-"📦 Releases" (../../releases) · "📖 Documentation" (../../wiki) · "🐛 Issues" (../../issues) · "🤝 Contributing" (../../pulls)
+◈ About the Project
 
-</div>---
+QorGPT is an independent open-source AI research project focused on developing an original Large Language Model (LLM) from scratch.
 
-🧠 About QorGPT
+The project is designed to explore efficient language model development, with a primary focus on Russian-language capabilities, programming, text generation, and conversational AI.
 
-QorGPT is an independent open-source AI research project dedicated to building an original Large Language Model (LLM) from scratch.
+Unlike projects built on top of existing pretrained models, QorGPT aims to develop its own model architecture, tokenizer, and complete training pipeline.
 
-The project focuses on developing a compact and efficient language model with strong Russian language capabilities, conversational intelligence, code understanding, and text generation.
+<table>
+<tr>
+<td width="50%" valign="top">◉ Research
 
-Unlike projects based on existing pretrained models, QorGPT is built around its own architecture, tokenizer, and training pipeline.
+- Transformer architecture
+- Custom BPE tokenizer
+- Efficient pretraining
+- Supervised fine-tuning
 
-🎯 Our Mission
+</td>
+<td width="50%" valign="top">◉ Capabilities
 
-- Build from scratch — develop an original language model without relying on existing pretrained weights.
-- Efficiency — explore effective training methods for compact LLMs.
-- Russian AI — prioritize high-quality Russian language understanding and generation.
-- Open Source — make research, code, and model weights accessible to the community.
+- Russian language
+- Intelligent dialogue
+- Code generation
+- Text understanding
 
----
+</td>
+</tr>
+</table>---
 
-⚙️ Model Architecture
+<a id="architecture"></a>
 
-The planned QorGPT architecture is designed to balance model capacity, training efficiency, and inference performance.
+◈ Model Architecture
 
-Specification| Value
+<div align="center">Specification| Configuration
 Architecture| Transformer
-Parameters| ~349.5M
-Transformer Layers| 25
+Parameters| 349.5M
+Layers| 25
 Hidden Dimension| 1024
 Attention Heads| 16
-Context Length| 1024 tokens
-Vocabulary Size| 16,384
+Context Length| 1024
+Vocabulary| 16,384
 Tokenizer| BPE
 Pretraining Target| 7B tokens
 
----
+</div>---
 
-📚 Training Data
+<a id="training"></a>
 
-QorGPT is planned to be pretrained on a diverse corpus of publicly available text datasets.
+◈ Training Pipeline
 
-Dataset| Share
-FineWeb-2 RU| 69%
-Wikipedia| 12%
-Wikisource| 10%
-Q&A Datasets| 7%
-Books| 2%
-Total| 100%
+Planned training corpus composition
 
-Data processing and quality filtering are important parts of the training pipeline.
+<table>
+<tr>
+<td width="75%">FineWeb-2 RU
 
----
+</td>
+<td align="right">69%
 
-✨ Key Features
+</td>
+</tr>
+<tr>
+<td colspan="2"><img src="https://img.shields.io/badge/-%20-8B5CF6?style=flat-square&labelColor=8B5CF6" width="69%" height="8" /></td>
+</tr>
+<tr>
+<td>**Wikipedia**</td>
+<td align="right">**12%**</td>
+</tr>
+<tr>
+<td>**Wikisource**</td>
+<td align="right">**10%**</td>
+</tr>
+<tr>
+<td>**Q&A Datasets**</td>
+<td align="right">**7%**</td>
+</tr>
+<tr>
+<td>**Books**</td>
+<td align="right">**2%**</td>
+</tr>
+</table>The training pipeline is intended to include:
 
-Feature| Description
-🧩 Custom Architecture| An independently developed Transformer model.
-🔤 BPE Tokenizer| Custom vocabulary and tokenization pipeline.
-🇷🇺 Russian Language| Focus on Russian-language understanding and generation.
-💬 Conversational AI| Instruction following and dialogue capabilities.
-💻 Code Generation| Research into programming-related tasks.
-🚀 Optimized Inference| Efficient deployment and local execution.
-📦 Multiple Formats| PyTorch and GGUF export support.
-
----
-
-📦 Model Formats
-
-QorGPT aims to support multiple formats for different environments.
-
-Format| Description
-PyTorch (".pt")| Training, experimentation, and model development.
-GGUF (".gguf")| Local inference with compatible runtimes.
-
-<sub>Model weights and downloadable releases will be published when available.</sub>
-
----
-
-🗺️ Roadmap
-
-Our development process is divided into several stages.
-
-- [ ] Phase 1 — Architecture
-  
-  - [ ] Finalize Transformer architecture.
-  - [ ] Implement model configuration.
-  - [ ] Develop custom BPE tokenizer.
-
-- [ ] Phase 2 — Dataset
-  
-  - [ ] Prepare training corpus.
-  - [ ] Implement preprocessing pipeline.
-  - [ ] Validate dataset quality.
-
-- [ ] Phase 3 — Pretraining
-  
-  - [ ] Configure distributed training.
-  - [ ] Begin pretraining.
-  - [ ] Evaluate training performance.
-
-- [ ] Phase 4 — Fine-tuning
-  
-  - [ ] Prepare instruction datasets.
-  - [ ] Implement supervised fine-tuning.
-  - [ ] Evaluate conversational abilities.
-
-- [ ] Phase 5 — Release
-  
-  - [ ] Export PyTorch weights.
-  - [ ] Implement GGUF conversion.
-  - [ ] Publish model checkpoints.
-  - [ ] Release inference tools.
+1. Dataset collection and preprocessing.
+2. Tokenizer training.
+3. Model initialization.
+4. Large-scale pretraining.
+5. Supervised fine-tuning.
+6. Evaluation and optimization.
 
 ---
 
-🔬 Research & Development
+◈ Technology & Formats
 
-QorGPT explores several areas of language model research:
+<table>
+<tr>
+<td align="center" width="50%">PyTorch
 
-- Transformer optimization
-- Efficient pretraining
-- Tokenizer design
-- Dataset quality and composition
-- Supervised fine-tuning
-- Model quantization
-- Inference optimization
+<img src="https://img.shields.io/badge/.PT-Training%20%26%20Research-EE4C2C?style=for-the-badge" />Model development, experimentation and training.
 
-Our long-term objective is to investigate how much capability can be achieved with a relatively compact language model.
+</td>
+<td align="center" width="50%">GGUF
+
+<img src="https://img.shields.io/badge/.GGUF-Local%20Inference-8B5CF6?style=for-the-badge" />Optimized model distribution and local inference.
+
+</td>
+</tr>
+</table>---
+
+◈ Development Roadmap
+
+<table>
+<tr>
+<th>Stage</th>
+<th>Task</th>
+<th>Status</th>
+</tr>
+<tr>
+<td>01</td>
+<td>Architecture development</td>
+<td>Planned</td>
+</tr>
+<tr>
+<td>02</td>
+<td>Custom tokenizer</td>
+<td>Planned</td>
+</tr>
+<tr>
+<td>03</td>
+<td>Dataset preparation</td>
+<td>Planned</td>
+</tr>
+<tr>
+<td>04</td>
+<td>Pretraining</td>
+<td>Planned</td>
+</tr>
+<tr>
+<td>05</td>
+<td>Supervised fine-tuning</td>
+<td>Planned</td>
+</tr>
+<tr>
+<td>06</td>
+<td>Model evaluation</td>
+<td>Planned</td>
+</tr>
+<tr>
+<td>07</td>
+<td>GGUF / PyTorch release</td>
+<td>Planned</td>
+</tr>
+</table>---
+
+◈ Project Goals
+
+- Independence — build an original model without existing pretrained weights.
+- Efficiency — investigate compute-efficient training techniques.
+- Accessibility — make model research and deployment accessible.
+- Transparency — publish source code, training methodology and model weights.
+- Innovation — explore the capabilities of compact language models.
 
 ---
 
-🤝 Contributing
+◈ Contributing
 
-Contributions are welcome!
+Contributions to QorGPT are welcome.
 
-Whether you're interested in machine learning, data engineering, model optimization, or software development, there are many ways to contribute.
+Whether you're interested in machine learning, data engineering, model architecture, or optimization, your contributions can help advance the project.
 
-1. Fork the repository.
-2. Create a feature branch.
-3. Commit your changes.
-4. Open a Pull Request.
-
-For bugs and suggestions, please use the "Issues" (../../issues) section.
+- Open an issue.
+- Submit a pull request.
+- Share research and suggestions.
 
 ---
 
-📄 License
+◈ License
 
-This project is distributed under the MIT License.
+QorGPT is distributed under the MIT License.
 
-See the "LICENSE" (LICENSE) file for details.
+See "LICENSE" (LICENSE) for details.
 
 ---
 
-<div align="center">⚡ QorGPT
+<div align="center"><img src="https://img.shields.io/badge/BUILT%20FROM-SCRATCH-8B5CF6?style=for-the-badge" /><h2>QorGPT</h2>Built from scratch. Trained with purpose. Open by design.
 
-Built from scratch. Trained with purpose. Open by design.
+<br><a href="https://github.com/YOUR_USERNAME/QorGPT">
+<img src="https://img.shields.io/badge/VIEW%20SOURCE-GitHub-181717?style=for-the-badge&logo=github" />
+</a><br><br>
 
-Advancing independent language model research.
+<sub>Independent AI Research Project · 2026</sub>
 
-""GitHub" (https://img.shields.io/badge/GitHub-Repository-black?style=for-the-badge&logo=github)" (../../)
-""Issues" (https://img.shields.io/badge/Report-Issues-red?style=for-the-badge&logo=github)" (../../issues)
-""Releases" (https://img.shields.io/badge/Download-Releases-blue?style=for-the-badge&logo=github)" (../../releases)
+</div>
 
 </div>
