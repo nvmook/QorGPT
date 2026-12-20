@@ -36,8 +36,8 @@ The first milestone is **1 Luna** — a tiny experimental model with **exactly 1
 
 - **Deep-and-narrow budget**: 74% of parameters are in layers (5 × 128 dim, SwiGLU 256), not an oversized embedding table; weights are tied between `tok` and `head`.
 - **Compact lossless tokenizer**: 2,048-token QorBPE trained on Russian prose, Wikipedia intros, and dialogues keeps the softmax easy for a micro-model while preserving punctuation, newlines, and code.
-- **Large clean Pretrain stream**: 100M unique readable Russian tokens (FineWeb-2 RU + Wikipedia RU lead paragraphs + live dialogue flow) with Bloom deduplication — ~100 tokens per parameter, so simple memorization cannot explain validation loss.
-- **Anti-template SFT**: 65k conversations with deduplication by both question prefix and answer prefix, masked prompt loss (only answers contribute), 5% dropout, 0.05 label smoothing, 20% Pretrain Replay, live sample logging, and early stopping on held-out `val_loss`.
+- **Large clean Pretrain stream**: 200M unique readable Russian tokens (FineWeb-2 RU + Wikipedia RU lead paragraphs + live dialogue flow) with Bloom deduplication — ~200 tokens per parameter, so simple memorization cannot explain validation loss.
+- **Anti-template SFT**: up to 55k short conversations with deduplication by both question prefix and answer prefix, long "wall of text" answers filtered out for the 1M budget, masked prompt loss (only answers contribute), 8% dropout, 0.05 label smoothing, 20% Pretrain Replay, live sample logging, and early stopping on held-out `val_loss`.
 - **Min-p decoding**: `temp=0.65`, `min_p=0.08`, `top_k=40`, `top_p=0.90`, frequency/presence penalties and blocked `<unused_*>` / service tokens — reduces tail syllable salad without collapsing into greedy repetition.
 
 ---
@@ -66,8 +66,8 @@ All models live in `qorgpt/model.py` (`MODEL_PRESETS`). Export targets GGUF (`qw
 The full pipeline runs in one Kaggle GPU kernel (2× Tesla T4), orchestrated by GitHub Actions:
 
 1. **Data build** (`qorgpt/data.py`) — streams Russian datasets with `HF_TOKEN`, trains QorBPE (2,048), writes `tokens.bin` (`uint16`) and `sft.jsonl`.
-2. **Pretrain** (`qorgpt/train.py --stage pretrain`) — autoregressive LM on 100M tokens, AdamW with weight decay 0.08, warmup + cosine LR, best `val_loss` checkpoint.
-3. **SFT** (`qorgpt/train.py --stage sft`) — assistant-only loss, dropout, label smoothing, 20% Pretrain Replay, early stopping, live samples.
+2. **Pretrain** (`qorgpt/train.py --stage pretrain`) — autoregressive LM on 200M tokens (16k steps ≈ 786M seen tokens), AdamW with weight decay 0.08, warmup + cosine LR, best `val_loss` checkpoint.
+3. **SFT** (`qorgpt/train.py --stage sft`) — assistant-only loss, dropout 0.08, label smoothing 0.05, 20% Pretrain Replay, early stopping, live samples.
 4. **Eval** (`qorgpt/eval_chat.py`) — non-empty rate, unique openings, Distinct-2/3, Cyrillic purity.
 5. **Export** (`qorgpt/export_gguf.py`) — `model.pt`, `bpe.json`, `qorgpt-1-luna-q8_0.gguf`, `qorgpt-1-luna-f16.gguf`, `Modelfile`.
 
@@ -83,10 +83,10 @@ Then trigger:
 ```powershell
 gh workflow run train_1luna.yml --repo nvmook/QorGPT `
   -f preset=1-luna `
-  -f target_tokens=100000000 `
-  -f sft_conversations=65000 `
-  -f pretrain_steps=4000 `
-  -f sft_steps=1500 `
+  -f target_tokens=200000000 `
+  -f sft_conversations=55000 `
+  -f pretrain_steps=16000 `
+  -f sft_steps=5000 `
   -f batch=32 `
   -f grad_accum=2
 ```
@@ -108,9 +108,9 @@ Optional inputs: `hf_dataset_repo` (cache corpus on HF Hub), `hf_model_repo` (up
 
 ```powershell
 pip install -r requirements.txt
-python build_data.py --preset 1-luna --out-dir data/1luna --target-tokens 100000000
-python train.py --stage pretrain --preset 1-luna --tokens-bin data/1luna/tokens.bin --out checkpoints/pretrain --steps 4000
-python train.py --stage sft --preset 1-luna --ckpt checkpoints/pretrain --out checkpoints/sft --sft-jsonl data/1luna/sft.jsonl --replay-bin data/1luna/tokens.bin --steps 1500
+python build_data.py --preset 1-luna --out-dir data/1luna --target-tokens 200000000
+python train.py --stage pretrain --preset 1-luna --tokens-bin data/1luna/tokens.bin --out checkpoints/pretrain --steps 16000
+python train.py --stage sft --preset 1-luna --ckpt checkpoints/pretrain --out checkpoints/sft --sft-jsonl data/1luna/sft.jsonl --replay-bin data/1luna/tokens.bin --steps 5000
 ```
 
 ### Chat from PyTorch release

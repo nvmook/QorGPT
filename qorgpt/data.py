@@ -169,7 +169,7 @@ def clean_chat_turn(s: str) -> str:
     return s
 
 
-def is_good_chat_pair(q: str, a: str, max_q: int = 220, max_a: int = 340) -> bool:
+def is_good_chat_pair(q: str, a: str, max_q: int = 220, max_a: int = 340, max_a_words: int = 48) -> bool:
     if not (3 <= len(q) <= max_q and 14 <= len(a) <= max_a):
         return False
     low = (q + " " + a).lower()
@@ -186,7 +186,7 @@ def is_good_chat_pair(q: str, a: str, max_q: int = 220, max_a: int = 340) -> boo
         return False
 
     a_words = a.split()
-    if len(a_words) < 3:
+    if not (3 <= len(a_words) <= max_a_words):
         return False
     return True
 
@@ -293,28 +293,28 @@ def build_sft_conversations(
     else:
         from datasets import load_dataset
 
-        # 1. Естественные живые диалоги Den4ikAI/russian_dialogues (~55%)
-        q_dial = int(target_conversations * 0.55)
+        # 1. Естественные короткие живые диалоги Den4ikAI/russian_dialogues (~60%)
+        q_dial = int(target_conversations * 0.60)
         try:
             print(f"[sft] качаю живые диалоги Den4ikAI/russian_dialogues (до {q_dial:,}) ...", flush=True)
             ds = load_dataset("Den4ikAI/russian_dialogues", split="train", streaming=True, token=token)
             got = scanned = 0
             for row in ds:
                 scanned += 1
-                if scanned > q_dial * 15 or got >= q_dial:
+                if scanned > q_dial * 25 or got >= q_dial:
                     break
                 if row.get("relevance") != 1:
                     continue
                 q = clean_chat_turn(str(row.get("question") or ""))
                 a = clean_chat_turn(str(row.get("answer") or ""))
-                if is_good_chat_pair(q, a, max_q=190, max_a=260) and try_add([(q, a)]):
+                if is_good_chat_pair(q, a, max_q=170, max_a=185, max_a_words=32) and try_add([(q, a)]):
                     got += 1
             print(f"[sft] добавлено бытовых диалогов: {got:,}", flush=True)
         except Exception as exc:
             print(f"[sft] Den4ikAI/russian_dialogues недоступен ({type(exc).__name__}: {exc})", flush=True)
 
-        # 2. Понятные короткие объяснения и советы (~25%)
-        q_alp = int(target_conversations * 0.25)
+        # 2. Короткие понятные объяснения и советы (~15%; длинные «простыни» отсекаем для 1M-модели)
+        q_alp = int(target_conversations * 0.15)
         got_alp = 0
         for repo in ("d0rj/alpaca-cleaned-ru", "IlyaGusev/ru_turbo_alpaca"):
             if got_alp >= q_alp:
@@ -331,13 +331,13 @@ def build_sft_conversations(
                         continue
                     q = clean_chat_turn(f"{inst} {inp}".strip() if inp else inst)
                     a = clean_chat_turn(str(row.get("output") or row.get("response") or ""))
-                    if is_good_chat_pair(q, a, max_q=220, max_a=340) and try_add([(q, a)]):
+                    if is_good_chat_pair(q, a, max_q=170, max_a=180, max_a_words=32) and try_add([(q, a)]):
                         got_alp += 1
                 print(f"[sft] собрано объяснений: {got_alp:,}", flush=True)
             except Exception as exc:
                 print(f"[sft] {repo} недоступен ({type(exc).__name__}: {exc})", flush=True)
 
-        # 3. Двухходовые связные беседы из GrandMaster-PRO-MAX (~20%)
+        # 3. Двухходовые связные беседы из GrandMaster-PRO-MAX (оставшийся бюджет)
         rem = max(0, target_conversations - len(conversations))
         if rem > 0:
             try:
@@ -359,7 +359,7 @@ def build_sft_conversations(
                         u = clean_chat_turn(str((conv_raw[i] or {}).get("content") or ""))
                         a = clean_chat_turn(str((conv_raw[i + 1] or {}).get("content") or ""))
                         i += 2
-                        if is_good_chat_pair(u, a, max_q=220, max_a=340):
+                        if is_good_chat_pair(u, a, max_q=180, max_a=190, max_a_words=34):
                             turns.append((u, a))
                         else:
                             break

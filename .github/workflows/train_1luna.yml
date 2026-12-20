@@ -14,22 +14,22 @@ on:
       target_tokens:
         description: "Размер корпуса Pretrain в токенах"
         required: true
-        default: "100000000"
+        default: "200000000"
         type: string
       sft_conversations:
-        description: "Количество уникальных диалогов SFT (анти-шаблонная дедупликация)"
+        description: "Количество уникальных коротких диалогов SFT (анти-шаблонная дедупликация)"
         required: true
-        default: "65000"
+        default: "55000"
         type: string
       pretrain_steps:
-        description: "Шаги Pretrain (для 1-luna 4000 ≈ 200M токенов при batch 32/2 GPU)"
+        description: "Шаги Pretrain (16000 ≈ 786M токенов при batch 32/2 GPU)"
         required: true
-        default: "4000"
+        default: "16000"
         type: string
       sft_steps:
         description: "Максимум шагов SFT (ранняя остановка по held-out val_loss)"
         required: true
-        default: "1500"
+        default: "5000"
         type: string
       batch:
         description: "Микробатч на 1 GPU"
