@@ -176,7 +176,7 @@ Dataset terms and model-weight redistribution rights may differ from the code li
 
 ## 📄 License
 
-The source code is licensed under the [MIT License](LICENSE). Dataset and model-weight licenses must be checked separately.
+The source code is licensed under the [QorGPT PL 1.0](LICENSE). All rights reserved.
 
 ---
 
