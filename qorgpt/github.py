@@ -116,14 +116,15 @@ def build_manifest(files, work, limit=LIMIT):
 
 
 def publish(gh, files, work, tag="v0.1.0", name="QorGPT Luna 0.1.0", body="",
-            resume_published=False, limit=LIMIT):
+            resume_published=False, limit=LIMIT, prerelease=False):
     """Draft -> upload -> скачать и сверить SHA256 -> publish. Ничего не удаляет и не заменяет."""
     gh.check_access()
     _, uploads = build_manifest(files, work, limit)
     release = gh.find_release(tag)
     if release is None:
         release = gh.request("POST", "/releases", json={
-            "tag_name": tag, "name": name, "body": body, "draft": True}).json()
+            "tag_name": tag, "name": name, "body": body, "draft": True,
+            "prerelease": prerelease}).json()
     elif not release["draft"] and not resume_published:
         existing = gh.assets(release["id"])
         same = all(p.name in existing and gh.remote_sha256(existing[p.name]) == sha256_file(p)
@@ -145,5 +146,5 @@ def publish(gh, files, work, tag="v0.1.0", name="QorGPT Luna 0.1.0", body="",
                                "как есть; проверьте его и удалите этот asset вручную.")
         print(f"  проверен: {p.name}", flush=True)
     if release["draft"]:
-        release = gh.request("PATCH", f"/releases/{release['id']}", json={"draft": False}).json()
+        release = gh.request("PATCH", f"/releases/{release['id']}", json={"draft": False, "prerelease": prerelease}).json()
     return release["html_url"]
