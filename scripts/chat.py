@@ -7,7 +7,7 @@ from qorgpt.generation import generate
 from qorgpt.tokenizer import Tokenizer
 
 ap = argparse.ArgumentParser()
-ap.add_argument("--model", default="luna-0.1.0.pt")
+ap.add_argument("--model", required=True, help="файл .pt из релиза")
 ap.add_argument("--tokenizer", default="tokenizer.model")
 ap.add_argument("--temperature", type=float, default=0.7)
 ap.add_argument("--system", default="Ты полезный ассистент.")
