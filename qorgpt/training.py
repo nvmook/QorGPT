@@ -1,0 +1,311 @@
+"""Общий цикл pretraining и SFT: 1 или N GPU (DDP), FP16, resume."""
+import math, os, signal, subprocess, sys, time
+from datetime import timedelta
+
+import torch
+import torch.distributed as dist
+import torch.nn.functional as F
+from torch.nn.parallel import DistributedDataParallel as DDP
+
+from . import checkpoint as ckpt
+from .dataset import PretrainData, SftData, collate
+from .model import Luna
+from .tokenizer import Tokenizer
+from .utils import load_config, log, read_json, sha256_file, work_dir, write_json
+
+_STOP = False
+
+
+def _on_signal(signum, frame):
+    global _STOP
+    _STOP = True
+
+
+def lr_factor(step, total, warmup, min_ratio):
+    if step < warmup:
+        return (step + 1) / warmup
+    p = min(1.0, (step - warmup) / max(1, total - warmup))
+    return min_ratio + (1 - min_ratio) * 0.5 * (1 + math.cos(math.pi * p))
+
+
+def gpu_stats():
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu,memory.used",
+                              "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=10).stdout
+        return " | ".join(f"GPU{i} {u.strip()}% {m.strip()}MiB" for i, (u, m) in
+                          enumerate(l.split(",") for l in out.strip().splitlines()))
+    except Exception:
+        return "nvidia-smi недоступен"
+
+
+class BatchSampler:
+    def __init__(self, data, start, total, batch, micro, rank, world, seed):
+        self.data, self.start, self.total = data, start, total
+        self.batch, self.micro, self.rank, self.world, self.seed = batch, micro, rank, world, seed
+
+    def __iter__(self):
+        for step in range(self.start, self.total):
+            mine = self.data.step_indices(step, self.batch, self.seed)[self.rank::self.world]
+            for i in range(0, len(mine), self.micro):
+                yield mine[i:i + self.micro]
+
+
+def init_distributed(status_file):
+    rank, world = int(os.environ.get("RANK", 0)), int(os.environ.get("WORLD_SIZE", 1))
+    local = int(os.environ.get("LOCAL_RANK", 0))
+    device = torch.device(f"cuda:{local}" if torch.cuda.is_available() else "cpu")
+    if device.type == "cuda":
+        torch.cuda.set_device(device)
+    if world > 1:
+        try:
+            dist.init_process_group("nccl" if device.type == "cuda" else "gloo",
+                                    timeout=timedelta(minutes=30))
+        except Exception as e:
+            write_json(status_file, {"state": "ddp_failed", "error": str(e)})
+            raise
+    return rank, world, device
+
+
+def reduce_(values, device, op="sum"):
+    t = torch.tensor(values, dtype=torch.float64, device=device)
+    if dist.is_initialized():
+        dist.all_reduce(t, op=dist.ReduceOp.SUM if op == "sum" else dist.ReduceOp.MAX)
+    return t.tolist()
+
+
+def loss_sum(model, x, y, device, amp):
+    with torch.autocast(device.type, dtype=torch.float16, enabled=amp):
+        logits = model(x)
+    return F.cross_entropy(logits.float().flatten(0, 1), y.flatten(), ignore_index=-100, reduction="sum")
+
+
+@torch.no_grad()
+def validate(model, data, batches, micro, rank, world, device, amp):
+    model.eval()
+    total, count = 0.0, 0
+    n = min(len(data), batches * micro * world)
+    # равномерно по всему validation, а не только первый источник
+    idx = [int(i * len(data) / n) for i in range(n)][rank::world]
+    for i in range(0, len(idx), micro):
+        part = idx[i:i + micro]
+        x, y = collate([data[j] for j in part])
+        total += loss_sum(model, x.to(device), y.to(device), device, amp).item()
+        count += int((y != -100).sum())
+    model.train()
+    total, count = reduce_([total, count], device)
+    return total / max(count, 1)
+
+
+def run(stage, max_seconds=0, micro_batch=0):
+    """stage: 'pretraining' | 'sft'."""
+    signal.signal(signal.SIGTERM, _on_signal)
+    signal.signal(signal.SIGINT, _on_signal)
+    cfg = load_config()
+    w = work_dir()
+    out = w / "checkpoints" / stage
+    out.mkdir(parents=True, exist_ok=True)
+    status_file = w / "status.json"
+    rank, world, device = init_distributed(status_file)
+    try:
+        _train(stage, cfg, w, out, status_file, rank, world, device, max_seconds, micro_batch)
+    except torch.cuda.OutOfMemoryError:
+        write_json(status_file, {"state": "oom"})
+        raise
+    finally:
+        if dist.is_initialized() and sys.exc_info()[0] is None:
+            dist.destroy_process_group()
+
+
+def _train(stage, cfg, w, out, status_file, rank, world, device, max_seconds, micro_batch):
+    t = cfg[stage]["train"]
+    mc = cfg["model"]
+    start_time = time.time()
+    final = out / "final.pt"
+    if ckpt.verify(final):
+        log(f"[{stage}] уже завершён")
+        if rank == 0:
+            write_json(status_file, {"state": "completed"})
+        return
+    tok = Tokenizer(w / "tokenizer" / "tokenizer.model")
+    if tok.vocab_size != mc["vocab_size"]:
+        raise RuntimeError(f"vocab tokenizer {tok.vocab_size} != config {mc['vocab_size']}")
+    batch, micro = t["batch"], micro_batch or t["micro_batch"]
+    micro = min(micro, batch // world)
+    if batch % (micro * world):
+        raise ValueError(f"batch={batch} не делится на micro_batch*GPU={micro}*{world}")
+    accum = batch // (micro * world)
+    seed = cfg["seed"] + (0 if stage == "pretraining" else 1000)
+    if stage == "pretraining":
+        train = PretrainData(w / "data" / "pretrain", "train", mc["max_seq_len"])
+        val = PretrainData(w / "data" / "pretrain", "val", mc["max_seq_len"])
+        total = len(train) // batch
+    else:
+        train, val = SftData(w / "data" / "sft", "train"), SftData(w / "data" / "sft", "val")
+        total = t["epochs"] * (len(train) // batch)
+    if total < 1:
+        raise RuntimeError("недостаточно данных для одного шага")
+
+    torch.manual_seed(cfg["seed"])
+    model = Luna(mc).to(device)
+    model.grad_checkpointing = t["grad_checkpointing"]
+    if stage == "sft":
+        base = ckpt.load(w / "checkpoints" / "pretraining" / "final.pt")
+        if base is None:
+            raise RuntimeError("SFT требует завершённый pretraining")
+        model.load_state_dict(base["model"])
+    decay = [p for p in model.parameters() if p.dim() >= 2]
+    rest = [p for p in model.parameters() if p.dim() < 2]
+    opt = torch.optim.AdamW([{"params": decay, "weight_decay": t["weight_decay"]},
+                             {"params": rest, "weight_decay": 0.0}], lr=t["lr"], betas=(0.9, 0.95))
+    sched = torch.optim.lr_scheduler.LambdaLR(
+        opt, lambda s: lr_factor(s, total, t["warmup"], t["min_lr"] / t["lr"]))
+    amp = device.type == "cuda"
+    scaler = torch.amp.GradScaler("cuda", enabled=amp)
+
+    signature = {"model": mc, "batch": batch, "total": total, "seed": seed,
+                 "tokenizer": sha256_file(tok.path)}
+    step, tokens, best = 0, 0, float("inf")
+    state = ckpt.load(out / "last.pt")
+    if state:
+        if state["signature"] != signature:
+            raise RuntimeError("config/данные/tokenizer изменились: checkpoint несовместим")
+        model.load_state_dict(state["model"])
+        opt.load_state_dict(state["opt"])
+        sched.load_state_dict(state["sched"])
+        scaler.load_state_dict(state["scaler"])
+        step, tokens, best = state["step"], state["tokens"], state["best"]
+        if rank < len(state["rng"]):
+            ckpt.set_rng_state(state["rng"][rank])
+        log(f"[{stage}] продолжаю с шага {step}/{total}")
+    saved_best = read_json(out / "best.json")
+    if saved_best:
+        best = min(best, saved_best["val_loss"])
+
+    net = DDP(model, device_ids=[device.index] if amp else None) if world > 1 else model
+    log(f"[{stage}] параметры {model.num_parameters():,} | GPU/процессов {world} | micro {micro} x accum "
+        f"{accum} x {world} = {batch} посл./шаг | шагов {total}")
+    log(f"  {gpu_stats()}")
+
+    def save_last():
+        # вызывается ВСЕМИ ранками (сбор RNG), пишет только rank 0
+        rng = [ckpt.rng_state()]
+        if world > 1:
+            rng = [None] * world
+            dist.all_gather_object(rng, ckpt.rng_state())
+        if rank == 0:
+            ckpt.save({"model": model.state_dict(), "opt": opt.state_dict(), "sched": sched.state_dict(),
+                       "scaler": scaler.state_dict(), "step": step, "tokens": tokens, "best": best,
+                       "rng": rng, "signature": signature, "config": cfg}, out / "last.pt")
+            log(f"  [checkpoint, шаг {step}]")
+
+    def evaluate():
+        nonlocal best
+        v = validate(model, val, t["eval_batches"], micro, rank, world, device, amp)
+        log(f"[{stage}] step {step} val_loss {v:.4f} perplexity {math.exp(min(v, 30)):.2f}")
+        if v < best:
+            best = v
+            if rank == 0:
+                ckpt.save({"model": model.state_dict(), "config": cfg, "step": step, "val_loss": v},
+                          out / "best.pt")
+                write_json(out / "best.json", {"val_loss": v, "step": step})
+        return v
+
+    loader = torch.utils.data.DataLoader(
+        train, batch_sampler=BatchSampler(train, step, total, batch, micro, rank, world, seed),
+        collate_fn=collate, num_workers=2, pin_memory=amp, persistent_workers=True,
+        prefetch_factor=4)
+    batches = iter(loader)
+    model.train()
+    t_log = t_save = time.time()
+    acc_loss = acc_count = acc_tokens = 0.0
+    last_train = read_json(out / "metrics.json", {}).get("train_loss")
+    train_seconds = read_json(out / "metrics.json", {}).get("seconds", 0.0)
+    mark = time.time()
+
+    while step < total:
+        stop = _STOP or (max_seconds and time.time() - start_time > max_seconds)
+        if reduce_([float(bool(stop))], device, "max")[0]:
+            save_last()
+            if rank == 0:
+                write_json(status_file, {"state": "interrupted", "step": step, "total": total})
+            return
+        indices = train.step_indices(step, batch, seed)
+        denom = train.targets(indices)
+        step_tokens = 0
+        for micro_i in range(accum):
+            x, y = next(batches)
+            x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
+            sync = micro_i == accum - 1
+            ctx = net.no_sync() if (world > 1 and not sync) else _Null()
+            with ctx:
+                ls = loss_sum(net, x, y, device, amp)
+                # DDP усредняет по ранкам, поэтому умножаем на world
+                scaler.scale(ls * world / denom).backward()
+            acc_loss += ls.item()
+            n = int((y != -100).sum())
+            acc_count += n
+            step_tokens += n
+        scaler.unscale_(opt)
+        torch.nn.utils.clip_grad_norm_(model.parameters(), t["grad_clip"])
+        scale_before = scaler.get_scale()
+        scaler.step(opt)
+        scaler.update()
+        opt.zero_grad(set_to_none=True)
+        if scaler.get_scale() >= scale_before:  # шаг не пропущен из-за inf/nan
+            sched.step()
+        step += 1
+        tokens += denom
+        acc_tokens += denom
+
+        if step == 1 and world > 1:  # доказательство участия всех GPU и синхронности весов
+            info = [None] * world
+            mem = torch.cuda.max_memory_allocated() if amp else 0
+            dist.all_gather_object(info, (rank, step_tokens, mem, float(sum(p.sum() for p in model.parameters()))))
+            log("  DDP: " + "; ".join(f"rank{r}: {n} целей, {m / 2**30:.1f} GiB" for r, n, m, _ in info))
+            sums = [i[3] for i in info]
+            if max(sums) - min(sums) > 1e-3 * max(1.0, abs(sums[0])) or any(i[1] == 0 for i in info):
+                raise RuntimeError(f"DDP не синхронизирован или GPU простаивает: {info}")
+        if step % t["log_every"] == 0 or step == total:
+            total_loss, count = reduce_([acc_loss, acc_count], device)
+            dt = time.time() - t_log
+            last_train = total_loss / max(count, 1)
+            mem = torch.cuda.max_memory_allocated() / 2**30 if amp else 0
+            log(f"[{stage}] {step}/{total} ({100 * step / total:.1f}%) loss {last_train:.4f} "
+                f"lr {opt.param_groups[0]['lr']:.2e} {acc_tokens / dt:,.0f} tok/s VRAM {mem:.1f}GiB "
+                f"ETA {(total - step) * dt / max(acc_tokens / denom, 1) / 3600:.2f}h | {gpu_stats()}")
+            t_log = time.time()
+            acc_loss = acc_count = acc_tokens = 0.0
+        if step % t["eval_every"] == 0 and step < total:
+            evaluate()
+        due = time.time() - t_save > t["save_every_minutes"] * 60
+        if reduce_([float(due)], device, "max")[0]:
+            train_seconds += time.time() - mark
+            mark = time.time()
+            save_last()
+            if rank == 0:
+                write_json(out / "metrics.json", {"train_loss": last_train, "seconds": train_seconds})
+            t_save = time.time()
+
+    val_loss = evaluate()
+    save_last()
+    if rank == 0:
+        weights = model.state_dict()
+        if stage == "sft":
+            weights = ckpt.load(out / "best.pt")["model"]
+        ckpt.save({"model": weights, "config": cfg}, final, keep_previous=False)
+        seconds = train_seconds + time.time() - mark
+        write_json(out / "metrics.json", {
+            "train_loss": last_train, "val_loss": val_loss, "best_val_loss": best,
+            "perplexity": math.exp(min(best if stage == "sft" else val_loss, 30)),
+            "target_tokens_trained": tokens, "steps": total, "seconds": seconds,
+            "tokens_per_sec": tokens / max(seconds, 1e-9), "gpus": world,
+            "parameters": model.num_parameters()})
+        write_json(status_file, {"state": "completed"})
+
+
+class _Null:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False

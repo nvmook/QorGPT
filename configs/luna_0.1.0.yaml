@@ -1,0 +1,19 @@
+name: Luna
+version: 0.1.0
+project: QorGPT
+seed: 1337
+model:
+  vocab_size: 16384
+  dim: 768
+  layers: 14
+  heads: 12
+  kv_heads: 4
+  ffn_dim: 2048
+  max_seq_len: 1024
+  rope_theta: 10000.0
+  norm_eps: 1.0e-5
+  tie_weights: true
+tokenizer:
+  docs_per_source: 40000
+  max_sentences: 2000000
+  character_coverage: 0.9995

@@ -1,0 +1,51 @@
+name: Train Luna
+on:
+  workflow_dispatch:
+    inputs:
+      mode: {description: "smoke = проверка, full = обучение", type: choice, options: [smoke, full], default: smoke}
+      command: {description: "не менять", type: choice, options: [start, watch], default: start}
+      session: {description: "не менять", default: "1"}
+      token: {description: "не менять", default: ""}
+permissions:
+  contents: write   # релиз
+  actions: write    # продолжение самого себя
+concurrency:
+  group: train-luna
+  cancel-in-progress: false
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    env:
+      MODE: ${{ inputs.mode }}
+      SESSION: ${{ inputs.session }}
+      RUN_TOKEN: ${{ inputs.token || format('run{0}', github.run_id) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - run: pip install -q "kaggle>=1.7" pyyaml requests
+      - name: Kaggle
+        id: kaggle
+        env:
+          KAGGLE_JSON: ${{ secrets.KAGGLE_JSON }}
+          COMMAND: ${{ inputs.command }}
+        run: python scripts/kaggle_remote.py "$COMMAND" --mode "$MODE" --session "$SESSION" --token "$RUN_TOKEN"
+      - name: Ждать дальше
+        if: steps.kaggle.outputs.state == 'waiting'
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: gh workflow run train.yml --ref "$GITHUB_REF_NAME" -f mode="$MODE" -f command=watch -f session="$SESSION" -f token="$RUN_TOKEN"
+      - name: Следующая сессия Kaggle
+        if: steps.kaggle.outputs.state == 'continue'
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          if [ "$SESSION" -ge 4 ]; then echo "4 сессии без завершения: проверьте логи Kaggle"; exit 1; fi
+          gh workflow run train.yml --ref "$GITHUB_REF_NAME" -f mode="$MODE" -f command=start -f session=$((SESSION+1)) -f token="$RUN_TOKEN"
+      - uses: actions/upload-artifact@v4
+        if: steps.kaggle.outputs.state == 'done'
+        with: {name: luna-dist, path: work/dist}
+      - name: Release
+        if: steps.kaggle.outputs.state == 'done' && inputs.mode == 'full'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python scripts/publish_release.py --repo "$GITHUB_REPOSITORY"

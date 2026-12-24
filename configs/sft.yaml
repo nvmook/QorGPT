@@ -1,0 +1,23 @@
+data:
+  val_fraction: 0.01
+  system_prob: 0.3
+  sources:
+    - {name: smoltalk, path: HuggingFaceTB/smol-smoltalk, max_examples: 100000}
+    # репозитории IlyaGusev содержат скрипт загрузки, который datasets>=4 не запускает,
+    # поэтому читается тот же файл данных напрямую
+    - {name: saiga, path: IlyaGusev/ru_turbo_saiga, file: ru_turbo_saiga.jsonl.zst, max_examples: 30000}
+    - {name: alpaca, path: IlyaGusev/ru_turbo_alpaca, file: ru_turbo_alpaca.jsonl.zst, max_examples: 30000}
+train:
+  epochs: 3
+  batch: 32
+  micro_batch: 8
+  lr: 2.0e-4
+  min_lr: 2.0e-5
+  warmup: 50
+  weight_decay: 0.1
+  grad_clip: 1.0
+  grad_checkpointing: false
+  log_every: 20
+  eval_every: 250
+  eval_batches: 40
+  save_every_minutes: 20

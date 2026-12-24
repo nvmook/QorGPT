@@ -1,0 +1,10 @@
+# torch берётся из образа Kaggle (CUDA-сборка)
+torch>=2.3
+numpy
+pyyaml
+requests
+pytest
+sentencepiece>=0.2.0
+datasets>=3.0
+zstandard
+safetensors

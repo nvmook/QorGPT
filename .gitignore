@@ -1,0 +1,11 @@
+work/
+__pycache__/
+*.pyc
+*.pt
+*.safetensors
+*.gguf
+*.bin
+*.npy
+kaggle.json
+.env
+*token*.txt

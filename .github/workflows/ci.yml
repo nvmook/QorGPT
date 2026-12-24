@@ -1,0 +1,21 @@
+name: Check
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env: {QORGPT_SMOKE: "1"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - run: pip install -q torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -q -r requirements.txt
+      - run: pytest -q
+      - name: Пробный pipeline на CPU (крошечная модель)
+        run: |
+          for s in train_tokenizer prepare_data pretrain sft evaluate export_pt export_gguf; do
+            echo "=== $s"; python scripts/$s.py
+          done

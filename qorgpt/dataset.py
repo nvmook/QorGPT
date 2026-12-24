@@ -1,0 +1,324 @@
+"""Очистка, загрузка, токенизация и packing. Импорт не требует torch."""
+import hashlib, random, re, time
+from pathlib import Path
+
+import numpy as np
+
+from .tokenizer import ROLES, normalize
+from .utils import log, read_json, write_json
+
+ROLE_MAP = {"human": "user", "gpt": "assistant", "bot": "assistant"}
+BAD_LABELS = {"bad", "wrong", "incorrect", "trash"}
+
+
+class DatasetUnavailable(RuntimeError):
+    pass
+
+
+def clean_document(text, min_chars=200, max_chars=20000):
+    if not isinstance(text, str):
+        return None
+    text = normalize(text[:max_chars])
+    text = re.sub(r"[ \t]+\n", "\n", text)
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    return text if len(text) >= min_chars else None
+
+
+def digest(text) -> int:
+    key = " ".join(text.lower().split()).encode()
+    return int.from_bytes(hashlib.sha1(key).digest()[:8], "big")
+
+
+def is_validation(h, fraction) -> bool:
+    return (h % 100000) < int(fraction * 100000)
+
+
+def to_messages(row):
+    """messages / conversations / alpaca -> [{role, content}] или None, если пример негоден."""
+    if str(row.get("label") or "").lower() in BAD_LABELS:
+        return None
+    turns = row.get("messages") or row.get("conversations")
+    if turns is None:
+        if not row.get("instruction") or not row.get("output"):
+            return None
+        extra = row.get("input") or ""
+        extra = "" if extra.strip() in ("<noinput>", "") else "\n\n" + extra
+        turns = [{"role": "user", "content": row["instruction"] + extra},
+                 {"role": "assistant", "content": row["output"]}]
+    out = []
+    for m in turns:
+        role = m.get("role") or m.get("from")
+        role = ROLE_MAP.get(role, role)
+        content = normalize(str(m.get("content") or m.get("value") or "")).strip()
+        if role not in ROLES or not content:
+            return None  # не склеиваем диалог с дырой
+        out.append({"role": role, "content": content})
+    body = out[1:] if out and out[0]["role"] == "system" else out
+    if len(body) < 2 or len(body) % 2 or any(
+            m["role"] != ("user" if i % 2 == 0 else "assistant") for i, m in enumerate(body)):
+        return None
+    return out
+
+
+def open_stream(path, config=None, file=None, skip=0):
+    """Только скачивание датасетов с Hugging Face (streaming). Ничего не публикуется."""
+    import os
+    from datasets import load_dataset
+    token = os.environ.get("HF_TOKEN") or None
+    try:
+        if file:
+            ds = load_dataset("json", data_files=f"hf://datasets/{path}/{file}",
+                              split="train", streaming=True, token=token)
+        else:
+            ds = load_dataset(path, config, split="train", streaming=True, token=token)
+        return iter(ds.skip(skip) if skip else ds)
+    except Exception as e:
+        raise DatasetUnavailable(
+            f"Источник '{path}' ({config or file or 'default'}) недоступен: {type(e).__name__}: {e}\n"
+            "Замена НЕ выполняется автоматически. Проверьте сеть (Kaggle: Internet ON) и HF_TOKEN. "
+            "Альтернативу (например, другую конфигурацию или дамп) впишите в configs/*.yaml сами.") from e
+
+
+def iter_rows(path, config=None, file=None, retries=5):
+    n = 0
+    attempt = 0
+    stream = open_stream(path, config, file)
+    while True:
+        try:
+            row = next(stream)
+        except StopIteration:
+            return
+        except Exception as e:
+            attempt += 1
+            if attempt > retries:
+                raise DatasetUnavailable(f"{path}: поток прерван после {retries} повторов: {e}") from e
+            log(f"  сетевая ошибка {path}: {e}; повтор {attempt}")
+            time.sleep(5 * attempt)
+            stream = open_stream(path, config, file, skip=n)
+            continue
+        attempt = 0
+        n += 1
+        yield row
+
+
+def token_quotas(total, sources):
+    shares = [s["share"] for s in sources]
+    if abs(sum(shares) - 1) > 1e-6:
+        raise ValueError("сумма share должна быть 1.0")
+    q = [int(total * s) for s in shares]
+    q[0] += total - sum(q)
+    return q
+
+
+def prepare_pretrain(cfg, tok, out_dir):
+    """Шарды uint16. Каждый документ: <s> text </s>. Возобновляется с последнего шарда."""
+    d = cfg["pretraining"]["data"]
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    state = read_json(out / "state.json", {})
+    quotas = token_quotas(d["train_tokens"], d["sources"])
+    seen = set()
+    for f in out.glob("*.hashes.npy"):
+        seen.update(np.load(f).tolist())
+    for src, quota in zip(d["sources"], quotas):
+        s = state.setdefault(src["name"], {"rows": 0, "tokens": 0, "shards": 0,
+                                           "val_tokens": 0, "done": False})
+        if s["done"]:
+            continue
+        rows = iter_rows(src["path"], src.get("config"))
+        for _ in range(s["rows"]):
+            next(rows)
+        buf, val, hashes, nbuf = [], [], [], 0
+
+        def flush(final):
+            nonlocal buf, val, hashes, nbuf
+            k = f"{src['name']}_{s['shards']:04d}"
+            for prefix, chunks in (("train", buf), ("val", val)):
+                if chunks:
+                    np.concatenate(chunks).astype(np.uint16).tofile(out / f"{prefix}_{k}.bin")
+            np.save(out / f"{k}.hashes.npy", np.array(hashes, dtype=np.uint64))
+            s["tokens"] += nbuf
+            s["val_tokens"] += sum(len(x) for x in val)
+            s["shards"] += 1
+            s["done"] = final
+            write_json(out / "state.json", state)
+            log(f"  {src['name']}: {s['tokens'] / 1e6:.1f}/{quota / 1e6:.0f}M токенов")
+            buf, val, hashes, nbuf = [], [], [], 0
+
+        for row in rows:
+            s["rows"] += 1
+            text = clean_document(row.get(src["field"]), d["min_chars"], d["max_chars"])
+            if text is None:
+                continue
+            h = digest(text)
+            if h in seen:
+                continue
+            seen.add(h)
+            hashes.append(h)
+            ids = np.array([tok.bos_id] + tok.encode(text) + [tok.eos_id], dtype=np.uint16)
+            if is_validation(h, d["val_fraction"]):
+                val.append(ids)
+                continue
+            ids = ids[: quota - s["tokens"] - nbuf]  # точная квота по токенам
+            buf.append(ids)
+            nbuf += len(ids)
+            if s["tokens"] + nbuf >= quota:
+                flush(True)
+                break
+            if nbuf >= d["shard_tokens"]:
+                flush(False)
+        if not s["done"]:
+            raise DatasetUnavailable(f"{src['name']}: данные кончились на {s['tokens'] + nbuf} из {quota} токенов")
+    total = sum(state[x["name"]]["tokens"] for x in d["sources"])
+    summary = {"train_tokens": total, "sources": {
+        x["name"]: {**state[x["name"]], "share": state[x["name"]]["tokens"] / total} for x in d["sources"]}}
+    write_json(out / "summary.json", summary)
+    return summary
+
+
+def prepare_sft(cfg, tok, out_dir):
+    d = cfg["sft"]["data"]
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    if (out / "summary.json").exists():
+        return read_json(out / "summary.json")
+    limit_len = cfg["model"]["max_seq_len"] + 1
+    splits = {"train": ([], []), "val": ([], [])}
+    lengths = {"train": [], "val": []}
+    seen, stats = set(), {}
+    rng = random.Random(cfg["seed"])
+    system = ["You are a helpful assistant.", "Ты полезный ассистент."]
+    for src in d["sources"]:
+        limit = d.get("max_examples_override") or src["max_examples"]
+        st = stats[src["name"]] = {"kept": 0, "invalid": 0, "too_long": 0, "duplicate": 0}
+        for row in iter_rows(src["path"], src.get("config"), src.get("file")):
+            if st["kept"] >= limit:
+                break
+            msgs = to_messages(row)
+            if msgs is None:
+                st["invalid"] += 1
+                continue
+            h = digest("\n".join(m["content"] for m in msgs))
+            if h in seen:
+                st["duplicate"] += 1
+                continue
+            seen.add(h)
+            if msgs[0]["role"] != "system" and rng.random() < d["system_prob"]:
+                lang = 1 if re.search("[а-яА-Я]", msgs[0]["content"]) else 0
+                msgs = [{"role": "system", "content": system[lang]}] + msgs
+            ids, labels = tok.chat_example(msgs)
+            if len(ids) > limit_len:
+                st["too_long"] += 1  # не обрезаем: обрезка учит обрывать ответы
+                continue
+            split = "val" if is_validation(h, d["val_fraction"]) else "train"
+            splits[split][0].append(np.array(ids, dtype=np.uint16))
+            splits[split][1].append(np.array(labels, dtype=np.int32))
+            lengths[split].append(len(ids))
+            st["kept"] += 1
+        if st["kept"] == 0:
+            raise DatasetUnavailable(f"{src['name']}: ни одного пригодного примера (формат изменился?) {st}")
+        log(f"  SFT {src['name']}: {st}")
+    for name, (ids, labels) in splits.items():
+        if not ids:
+            raise DatasetUnavailable(f"пустой SFT split: {name}")
+        np.save(out / f"{name}_ids.npy", np.concatenate(ids))
+        np.save(out / f"{name}_labels.npy", np.concatenate(labels))
+        np.save(out / f"{name}_len.npy", np.array(lengths[name], dtype=np.int64))
+    summary = {"examples": {k: len(v) for k, v in lengths.items()}, "sources": stats}
+    write_json(out / "summary.json", summary)
+    return summary
+
+
+class PretrainData:
+    """Непересекающиеся блоки по seq+1 токенов."""
+    def __init__(self, folder, split, seq):
+        files = sorted(Path(folder).glob(f"{split}_*.bin"))
+        if not files:
+            raise FileNotFoundError(f"нет {split}-шардов в {folder}")
+        self.files, self.seq = [str(f) for f in files], seq
+        counts = [f.stat().st_size // 2 // (seq + 1) for f in files]
+        self.cum = np.cumsum([0] + counts)
+        self._maps = {}
+
+    def __len__(self):
+        return int(self.cum[-1])
+
+    def __getitem__(self, i):
+        import torch
+        k = int(np.searchsorted(self.cum, i, side="right")) - 1
+        if k not in self._maps:
+            self._maps[k] = np.memmap(self.files[k], dtype=np.uint16, mode="r")
+        o = (i - int(self.cum[k])) * (self.seq + 1)
+        x = torch.from_numpy(self._maps[k][o:o + self.seq + 1].astype(np.int64))
+        return x[:-1], x[1:]
+
+    def targets(self, indices):
+        return len(indices) * self.seq
+
+    def step_indices(self, step, batch, seed):
+        per_epoch = len(self) // batch
+        if per_epoch == 0:
+            raise ValueError("данных меньше одного batch")
+        epoch, j = divmod(step, per_epoch)
+        perm = _perm(len(self), seed + epoch)
+        return perm[j * batch:(j + 1) * batch].tolist()
+
+
+class SftData:
+    def __init__(self, folder, split):
+        f = Path(folder)
+        self.ids = np.load(f / f"{split}_ids.npy", mmap_mode="r")
+        self.labels = np.load(f / f"{split}_labels.npy", mmap_mode="r")
+        self.len = np.load(f / f"{split}_len.npy")
+        self.off = np.concatenate([[0], np.cumsum(self.len)])
+        self.ntargets = np.add.reduceat((self.labels != -100).astype(np.int64), self.off[:-1])
+        self._order = None
+
+    def __len__(self):
+        return len(self.len)
+
+    def __getitem__(self, i):
+        import torch
+        a, b = self.off[i], self.off[i + 1]
+        x = torch.from_numpy(self.ids[a:b].astype(np.int64))
+        y = torch.from_numpy(self.labels[a:b].astype(np.int64))
+        return x[:-1], y[1:]
+
+    def targets(self, indices):
+        # первый токен (BOS) никогда не является целью, сдвиг не теряет целей
+        return int(self.ntargets[indices].sum())
+
+    def step_indices(self, step, batch, seed):
+        per_epoch = len(self) // batch
+        if per_epoch == 0:
+            raise ValueError("примеров меньше одного batch")
+        epoch, j = divmod(step, per_epoch)
+        if self._order is None or self._order[0] != (epoch, batch, seed):
+            rng = np.random.default_rng(seed + epoch)
+            perm = rng.permutation(len(self))[: per_epoch * batch]
+            chunk = batch * 50  # близкие длины в одном batch -> меньше padding
+            perm = np.concatenate([c[np.argsort(self.len[c], kind="stable")]
+                                   for c in (perm[i:i + chunk] for i in range(0, len(perm), chunk))])
+            batches = perm.reshape(per_epoch, batch)
+            rng.shuffle(batches)
+            self._order = ((epoch, batch, seed), batches)
+        return self._order[1][j].tolist()
+
+
+_PERMS = {}
+
+
+def _perm(n, seed):
+    if (n, seed) not in _PERMS:
+        _PERMS.clear()
+        _PERMS[(n, seed)] = np.random.default_rng(seed).permutation(n)
+    return _PERMS[(n, seed)]
+
+
+def collate(samples):
+    """Right padding; метки padding = -100 и не входят в loss."""
+    import torch
+    from torch.nn.utils.rnn import pad_sequence
+    x, y = zip(*samples)
+    return (pad_sequence(x, batch_first=True, padding_value=2),
+            pad_sequence(y, batch_first=True, padding_value=-100))

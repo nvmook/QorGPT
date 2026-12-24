@@ -1,0 +1,121 @@
+"""Секреты, GPU, восстановление между сессиями и запуск этапов из ноутбука."""
+import getpass, json, os, shutil, subprocess, sys, time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from qorgpt.utils import read_json, work_dir  # noqa: E402
+
+SESSION_START = time.time()
+
+
+def secret(name, prompt=None):
+    """Env -> Kaggle Secrets -> скрытый ввод. Значение нигде не печатается."""
+    if os.environ.get(name):
+        return os.environ[name]
+    value = None
+    try:
+        from kaggle_secrets import UserSecretsClient
+        value = UserSecretsClient().get_secret(name)
+    except Exception:
+        pass
+    if not value and prompt:
+        value = getpass.getpass(prompt).strip()
+    if value:
+        os.environ[name] = value
+    return value
+
+
+def setup_kaggle_auth(upload_path=None):
+    """Необязательна для обучения; нужна только для Kaggle API."""
+    works = lambda: subprocess.run(["kaggle", "datasets", "list", "-p", "1"],
+                                   capture_output=True).returncode == 0
+    if shutil.which("kaggle") and works():
+        print("Kaggle API: уже авторизован")
+        return True
+    raw = Path(upload_path).read_text() if upload_path else secret("KAGGLE_JSON")
+    if not raw:
+        print("Kaggle API не настроен (для обучения не требуется)")
+        return False
+    data = json.loads(raw)
+    if not {"username", "key"} <= data.keys():
+        raise ValueError("kaggle.json должен содержать username и key")
+    target = Path.home() / ".kaggle" / "kaggle.json"
+    target.parent.mkdir(mode=0o700, exist_ok=True)
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f)
+    os.chmod(target, 0o600)
+    ok = bool(shutil.which("kaggle")) and works()
+    print("Kaggle API:", "OK" if ok else "проверка не прошла")
+    return ok
+
+
+def gpu_count():
+    import torch
+    n = torch.cuda.device_count()
+    for i in range(n):
+        p = torch.cuda.get_device_properties(i)
+        print(f"GPU{i}: {p.name}, {p.total_memory / 2**30:.1f} GiB")
+    if n == 0:
+        raise RuntimeError("GPU не найдена: Settings → Accelerator → GPU T4 x2")
+    if n == 1:
+        print("ВНИМАНИЕ: одна GPU, DDP не используется")
+    return n
+
+
+def restore_previous():
+    """Копирует work/ из Output прошлой сессии, подключённого как Input."""
+    w = work_dir()
+    if any((w / p).exists() for p in ("tokenizer", "checkpoints", "data")):
+        return
+    found = sorted(Path("/kaggle/input").glob("**/qorgpt_work.marker"),
+                   key=lambda p: p.stat().st_mtime)
+    if found:
+        print("Восстанавливаю из", found[-1].parent)
+        shutil.copytree(found[-1].parent, w, dirs_exist_ok=True)
+
+
+def run_script(name, *args):
+    subprocess.run([sys.executable, str(ROOT / "scripts" / name), *args], check=True, cwd=ROOT)
+    (work_dir() / "qorgpt_work.marker").touch()
+
+
+def train(stage, session_hours=11.0):
+    """torchrun на всех GPU; OOM -> micro_batch/2; сбой DDP -> одна GPU."""
+    w = work_dir()
+    (w / "qorgpt_work.marker").touch()
+    script = ROOT / "scripts" / ("pretrain.py" if stage == "pretraining" else "sft.py")
+    gpus, micro = gpu_count(), 8
+    while True:
+        left = session_hours * 3600 - (time.time() - SESSION_START)
+        if left < 300:
+            print("Время сессии на исходе. Save Version, затем подключите Output как Input.")
+            return False
+        (w / "status.json").unlink(missing_ok=True)
+        cmd = [sys.executable]
+        if gpus > 1:
+            cmd += ["-m", "torch.distributed.run", "--standalone", f"--nproc_per_node={gpus}"]
+        cmd += [str(script), "--max-seconds", str(left), "--micro-batch", str(micro)]
+        proc = subprocess.Popen(cmd, cwd=ROOT)
+        try:
+            code = proc.wait()
+        except KeyboardInterrupt:  # Stop в ноутбуке: даём сохранить checkpoint
+            proc.send_signal(2)
+            proc.wait(timeout=120)
+            raise
+        state = (read_json(w / "status.json") or {}).get("state")
+        if code == 0 and state == "completed":
+            return True
+        if state == "interrupted":
+            print(f"{stage}: сохранён checkpoint. Запустите снова для продолжения.")
+            return False
+        if state == "oom" and micro > 1:
+            micro //= 2
+            print(f"OOM: повтор с micro_batch={micro} (accumulation увеличится)")
+            continue
+        if state == "ddp_failed" and gpus > 1:
+            print("ВНИМАНИЕ: DDP недоступен, переключаюсь на одну GPU")
+            gpus = 1
+            continue
+        raise RuntimeError(f"{stage} завершился с кодом {code}, state={state}. См. лог выше.")
