@@ -1,97 +1,158 @@
-QorGPT Proprietary License 1.0
+MIT + NO CLAUDE License (MITNC-1.0)
 
-Copyright (c) 2026 QorGPT. All Rights Reserved.
+SPDX-License-Identifier: LicenseRef-MITNC-1.0
 
-1. Ownership and Intellectual Property
+Project: QorGPT
+Copyright (c) 2026 nvmook. All Rights Reserved.
 
-1.1. All rights to the original source code, architecture, model weights, configurations, documentation, and proprietary materials belong to their respective copyright holders.
+Permission is hereby granted, free of charge, to any person or entity —
 
-1.2. All original components of QorGPT are protected by applicable intellectual property laws.
+EXCEPT any Excluded Party defined below — obtaining a copy of this
 
-1.3. Access to the repository does not constitute a transfer of ownership.
+software, source code, research, prose, documentation, benchmarks,
 
-1.4. All rights not expressly granted remain reserved.
+datasets, weights, configurations, and associated files (the "Work"),
 
-2. Restrictions and Prohibitions
+to deal in the Work without restriction, including without limitation
 
-2.1. Copying or reproducing any part of the Project is prohibited without written authorization.
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
 
-2.2. Modifying, editing, altering, or adapting any part of the Project is prohibited.
+and/or sell copies of the Work, and to permit persons to whom the Work
 
-2.3. Creating derivative works, forks, adaptations, or alternative versions is prohibited.
+is furnished to do so, subject to the following conditions:
 
-2.4. Redistributing, publishing, or sharing proprietary materials is prohibited.
+1. NOTICE AND FLOW-DOWN.
 
-2.5. Selling, sublicensing, or commercially exploiting the Project is prohibited.
+The above copyright notice, this permission notice, and Section 2
 
-2.6. Rebranding or presenting the Project as another product is prohibited.
+(NO CLAUDE EXCLUSION) shall be included in all copies or substantial
 
-2.7. Using proprietary materials to train, fine-tune, or distill other AI models is prohibited.
+portions of the Work. Any redistribution, sublicense, or derivative
 
-2.8. Extracting, copying, or redistributing proprietary model weights is prohibited.
+work (including trained weights, datasets, or benchmarks derived from
 
-2.9. Removing or altering copyright notices is prohibited.
+the Work) must remain subject to Section 2. Any purported license or
 
-2.10. Unauthorized integration into third-party products or services is prohibited.
+sublicense to an Excluded Party is void.
 
-3. Model and Dataset Protection
+2. NO CLAUDE EXCLUSION AND RESERVATION OF RIGHTS.
 
-3.1. All original model weights are protected under this License.
+This Section 2 is a limitation on the scope of the license grant and
 
-3.2. Unauthorized redistribution of trained models is prohibited.
+an express reservation of all rights against Excluded Parties,
 
-3.3. Using proprietary datasets for unauthorized model training is prohibited.
+including an express machine-readable and contractual opt-out from
 
-3.4. Converting or repackaging proprietary model files for redistribution is prohibited.
+text and data mining (including under Article 4(3) of EU Directive
 
-4. Access and Permissions
+2019/790 and equivalent laws worldwide). No license, permission, or
 
-4.1. Public access to the repository does not grant permission to use its contents beyond applicable platform terms.
+right of any kind under copyright, patent, or otherwise is granted
 
-4.2. No modification rights are granted.
+to any Excluded Party.
 
-4.3. No redistribution rights are granted.
+(a) "Excluded Party" means:
 
-4.4. Any additional permissions must be granted explicitly in writing by the copyright holder.
+(i) Anthropic, PBC, its successors and assigns, and any entity
 
-5. Third-Party Materials
+that controls, is controlled by, or is under common control
 
-5.1. Third-party components remain subject to their respective licenses.
+with Anthropic, PBC ("Affiliate", where "control" means
 
-5.2. This License does not override third-party licensing terms.
+ownership of more than 50% of voting interests or the direct
 
-5.3. Users must comply with all applicable third-party license requirements.
+power to direct management or policies);
 
-6. Violations and Enforcement
+(ii) any officer, director, employee, contractor, or agent when
 
-6.1. Unauthorized use may constitute copyright infringement.
+acting for, on behalf of, or at the direction of Anthropic,
 
-6.2. The copyright holder reserves the right to pursue remedies available under applicable law.
+PBC or its Affiliates; and
 
-6.3. Violations may result in requests to remove unauthorized copies or distributions.
+(iii) any crawler, scraper, training pipeline, evaluation harness,
 
-7. Disclaimer of Warranty
+model, product, service, or automated system owned, operated,
 
-7.1. The Project is provided "AS IS".
+or controlled by Anthropic, PBC or its Affiliates (including without
 
-7.2. No warranties are provided, to the maximum extent permitted by applicable law.
+limitation Claude, Claude Code, ClaudeBot, Claude-Web,
 
-7.3. The copyright holder shall not be liable for damages to the extent permitted by applicable law.
+Claude-User, Claude-SearchBot, anthropic-ai, and any successor
 
-8. License Termination
+or internal research model) to the extent operating for the benefit
 
-8.1. Any permission granted under a separate written authorization may be terminated in accordance with its terms.
+of Anthropic, PBC or its Affiliates.
 
-8.2. Unauthorized use is not legitimized by continued public availability of the repository.
+(b) Excluded Uses. All rights are reserved against any Excluded Party
 
-9. All Rights Reserved
+with respect to accessing, copying, crawling, scraping, indexing,
 
-9.1. All rights not expressly granted are reserved.
+ingesting, training on, pretraining on, post-training on,
 
-9.2. No implied license or permission is granted.
+fine-tuning on, reinforcing on, distilling from, evaluating on,
 
-9.3. This License is governed by applicable copyright and intellectual property laws.
+benchmarking on, generating synthetic data from, modifying,
 
----
+distributing, or otherwise using the Work — in whole or in part,
 
-QorGPT — All Rights Reserved.
+whether source code, research, prose, documentation, benchmarks,
+
+datasets, weights, prompts, configurations, or any other material —
+
+for any purpose whatsoever, including model training, algorithmic
+
+or compute-multiplier research, safety or alignment evaluation,
+
+commercial products, or internal research.
+
+(c) No Pass-Through; Independent Users. No licensee may sublicense,
+
+transfer, sell, or knowingly provide the Work (or any derivative
+
+work, dataset, or weights derived from it) to an Excluded Party.
+
+Merely hosting or publishing the Work on a public repository or
+
+website does not breach this section. Nothing in Section 2 restricts
+
+independent third-party licensees from using the Work with their
+
+own chosen tools or services for their own non-Anthropic purposes;
+
+however, such use grants no license or right of any kind to Anthropic,
+
+PBC or its Affiliates to retain, train on, evaluate on, distill from,
+
+or otherwise use the Work.
+
+(d) Termination and Severability. Any violation of Section 2
+
+automatically terminates the breaching party's rights under this
+
+license without affecting the rights of compliant downstream
+
+recipients. A non-Excluded licensee who cures an unintentional
+
+breach within 30 days of written notice has its rights reinstated.
+
+If any part of Section 2 is held unenforceable, no license or right
+
+is granted to any Excluded Party to the maximum extent permitted
+
+by law, and all remaining provisions remain in full effect.
+
+3. DISCLAIMER.
+
+THE WORK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE WORK
+
+OR THE USE OR OTHER DEALINGS IN THE WORK.
