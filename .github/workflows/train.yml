@@ -1,7 +1,10 @@
-name: Train Luna
+name: Train QorGPT
 on:
   workflow_dispatch:
     inputs:
+      model: {description: "Модель", type: choice, options: [Luna, Terra, Sol, Astra], default: Luna}
+      version: {description: "Номер модели (0.1, 1, 1.1)", required: true, default: "0.1"}
+      release_type: {description: "Тип публикации", type: choice, options: [prerelease, release], default: prerelease}
       mode: {description: "smoke = проверка, full = обучение", type: choice, options: [smoke, full], default: smoke}
       command: {description: "не менять", type: choice, options: [start, watch], default: start}
       session: {description: "не менять", default: "1"}
@@ -10,13 +13,16 @@ permissions:
   contents: write   # релиз
   actions: write    # продолжение самого себя
 concurrency:
-  group: train-luna
+  group: train-${{ inputs.model }}-${{ inputs.version }}
   cancel-in-progress: false
 jobs:
   train:
     runs-on: ubuntu-latest
     timeout-minutes: 355
     env:
+      QORGPT_MODEL_NAME: ${{ inputs.model }}
+      QORGPT_MODEL_VERSION: ${{ inputs.version }}
+      QORGPT_RELEASE_TYPE: ${{ inputs.release_type }}
       MODE: ${{ inputs.mode }}
       SESSION: ${{ inputs.session }}
       RUN_TOKEN: ${{ inputs.token || format('run{0}', github.run_id) }}
@@ -34,16 +40,16 @@ jobs:
       - name: Ждать дальше
         if: steps.kaggle.outputs.state == 'waiting'
         env: {GH_TOKEN: "${{ github.token }}"}
-        run: gh workflow run train.yml --ref "$GITHUB_REF_NAME" -f mode="$MODE" -f command=watch -f session="$SESSION" -f token="$RUN_TOKEN"
+        run: gh workflow run train.yml --ref "$GITHUB_REF_NAME" -f model="$QORGPT_MODEL_NAME" -f version="$QORGPT_MODEL_VERSION" -f release_type="$QORGPT_RELEASE_TYPE" -f mode="$MODE" -f command=watch -f session="$SESSION" -f token="$RUN_TOKEN"
       - name: Следующая сессия Kaggle
         if: steps.kaggle.outputs.state == 'continue'
         env: {GH_TOKEN: "${{ github.token }}"}
         run: |
           if [ "$SESSION" -ge 4 ]; then echo "4 сессии без завершения: проверьте логи Kaggle"; exit 1; fi
-          gh workflow run train.yml --ref "$GITHUB_REF_NAME" -f mode="$MODE" -f command=start -f session=$((SESSION+1)) -f token="$RUN_TOKEN"
+          gh workflow run train.yml --ref "$GITHUB_REF_NAME" -f model="$QORGPT_MODEL_NAME" -f version="$QORGPT_MODEL_VERSION" -f release_type="$QORGPT_RELEASE_TYPE" -f mode="$MODE" -f command=start -f session=$((SESSION+1)) -f token="$RUN_TOKEN"
       - uses: actions/upload-artifact@v4
         if: steps.kaggle.outputs.state == 'done'
-        with: {name: luna-dist, path: work/dist}
+        with: {name: "${{ inputs.model }}-${{ inputs.version }}-dist", path: work/dist}
       - name: Release
         if: steps.kaggle.outputs.state == 'done' && inputs.mode == 'full'
         env:
