@@ -1,63 +1,193 @@
-# QorGPT — Luna 0.1.0
+<div align="center">
 
-QorGPT — проект обучения собственной маленькой языковой модели с нуля. Luna 0.1.0 — decoder-only модель в стиле Llama для русского и английского языков в формате ChatML. Это собственные веса, а не обёртка над API.
+  <img src="assets/qor-gpt-logo.png" alt="QorGPT logo" width="180" />
 
-**Статус:** код pipeline. Веса ещё не обучены, качество не измерено.
+  <h1>QorGPT</h1>
+  <p><strong>An open-source framework for training your own language models.</strong></p>
 
-## Архитектура
-100 685 568 параметров (связанные веса; без связывания — 113 268 480). Словарь 16 384, dim 768, 14 слоёв, 12 голов / 4 KV-головы, FFN 2048 (SwiGLU), контекст 1024, RoPE, RMSNorm. Подробнее: [docs/architecture.md](docs/architecture.md).
+  <p>
+    <a href="https://github.com/nvmook/QorGPT"><img src="https://img.shields.io/badge/GitHub-Repository-181717?style=for-the-badge&logo=github" alt="Repository"></a>
+    <a href="https://github.com/nvmook/QorGPT/tree/main/docs"><img src="https://img.shields.io/badge/Docs-Documentation-2563EB?style=for-the-badge&logo=readthedocs&logoColor=white" alt="Documentation"></a>
+    <a href="https://github.com/nvmook/QorGPT/releases"><img src="https://img.shields.io/badge/Releases-Models-16A34A?style=for-the-badge&logo=github" alt="Releases"></a>
+    <a href="https://github.com/nvmook/QorGPT/issues"><img src="https://img.shields.io/badge/Issues-Feedback-8957E5?style=for-the-badge&logo=github" alt="Issues"></a>
+  </p>
 
-## Данные
-Pretraining 300M токенов: FineWeb-Edu 60% и русская Википедия 40% (по токенам). SFT: smol-smoltalk, ru_turbo_saiga, ru_turbo_alpaca. Лицензии: [docs/datasets.md](docs/datasets.md).
+  <p>
+    <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python">
+    <img src="https://img.shields.io/badge/PyTorch-Training%20backend-EE4C2C?style=flat-square&logo=pytorch&logoColor=white" alt="PyTorch">
+    <img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License">
+  </p>
 
-## Оборудование
-Kaggle 2× T4 (16 GB), работает и на одной GPU. Нужен интернет. Время обучения не измерено: оцените по `tok/s` в логе (300M / tok/s = секунды pretraining).
+  <p><em>One codebase. Different model configurations. Your training pipeline.</em></p>
 
-## Запуск на Kaggle
-1. Создайте на GitHub репозиторий и загрузите проект:
-   `git init && git add . && git commit -m "Luna 0.1.0" && git branch -M main && git remote add origin https://github.com/OWNER/QorGPT.git && git push -u origin main`
-2. Создайте fine-grained token: только этот репозиторий, **Contents: Read and write**.
-3. В Kaggle импортируйте `kaggle/luna_training.ipynb`; включите GPU T4 x2 и Internet; добавьте Secrets `GITHUB_TOKEN`, `GITHUB_REPO`.
-4. Run All с `SMOKE = True` (крошечная модель, проверка всех этапов, без публикации).
-5. Поставьте `SMOKE = False` и Run All (или Save Version → Save & Run All).
+</div>
 
-Подробнее о продолжении после обрыва: [docs/training.md](docs/training.md).
+---
 
-## Локально
-    pip install -r requirements.txt
-    pytest
-    QORGPT_SMOKE=1 python scripts/train_tokenizer.py
-    QORGPT_SMOKE=1 python scripts/prepare_data.py
-    QORGPT_SMOKE=1 python scripts/pretrain.py
-    QORGPT_SMOKE=1 python scripts/sft.py
+## ✨ About
 
-## Inference и ChatML
-    python scripts/chat.py --model luna-0.1.0.pt --tokenizer tokenizer.model
-    llama-cli -m luna-0.1.0-q8_0.gguf -cnv
+**QorGPT** is an open-source project for building and training language models. It brings the core training workflow together in one repository: model implementation, tokenizer training, dataset preparation, pretraining, supervised fine-tuning, evaluation, checkpointing and model export.
 
+QorGPT is not a wrapper around a hosted AI API. The goal is to train models with their own weights and experiment with different model configurations and training runs.
+
+**Important:** QorGPT is the project/tooling — individual model names and versions are separate experiments produced with it. A model configuration in this repository is an example run, not the identity or limit of the whole project.
+
+## 🚀 What’s inside
+
+- **Model implementation** — Transformer model components in PyTorch.
+- **Config-driven experiments** — model and training settings are stored separately from the training scripts.
+- **Tokenizer training** — build a tokenizer for a training run.
+- **Dataset pipeline** — prepare, filter and shard training data.
+- **Pretraining** — train model weights on a text corpus.
+- **SFT** — continue training on instruction/conversation datasets.
+- **Checkpoints** — save and resume training.
+- **Evaluation & benchmarks** — inspect training results and generation performance.
+- **Export** — export model weights to `.pt` and GGUF formats.
+- **Kaggle workflow** — run GPU training through Kaggle notebooks and GitHub automation.
+
+## 🧩 Model experiments
+
+QorGPT is designed as a place to develop **multiple models and versions**, rather than being permanently tied to one checkpoint.
+
+Each experiment can have its own:
+- model name and version;
+- architecture configuration;
+- tokenizer and vocabulary;
+- pretraining dataset and token budget;
+- SFT datasets and hyperparameters;
+- checkpoints, evaluation results and exported files.
+
+The repository currently includes a Luna configuration as one example experiment. It should not be confused with the QorGPT project itself.
+
+## 🧠 Example architecture configuration
+
+The checked-in `configs/luna_0.1.0.yaml` is one model configuration. Its current values include:
+
+| Setting | Example value |
+|---|---:|
+| Embedding dimension | 768 |
+| Transformer layers | 14 |
+| Attention heads | 12 |
+| KV heads | 4 |
+| FFN dimension | 2048 |
+| Vocabulary size | 16,384 |
+| Maximum sequence length | 1,024 |
+| Weight tying | Enabled |
+
+These values describe that configuration only. Other experiments can use different settings where supported by the model implementation.
+
+See [configs](configs/) and [Architecture docs](docs/architecture.md).
+
+## ⚡ Quick start
+
+```bash
+git clone https://github.com/nvmook/QorGPT.git
+cd QorGPT
+
+python -m venv .venv
+
+# Linux / macOS
+source .venv/bin/activate
+
+# Windows
+# .venv\Scripts\activate
+
+pip install -r requirements.txt
+pip install -e .
 ```
-<|im_start|>system
-Ты полезный ассистент.<|im_end|>
-<|im_start|>user
-Привет!<|im_end|>
-<|im_start|>assistant
+
+Run the tests:
+
+```bash
+pytest
 ```
-См. [docs/inference.md](docs/inference.md).
 
-## Релизы
-Страница Releases вашего репозитория (`/releases`). Релиз `v0.1.0` появится после успешного обучения и проверки.
+## 🧪 Smoke test
 
-## Ограничения
-100M параметров и 300M токенов — очень мало. Ожидайте фактические ошибки, выдумки, слабые математику и код, потерю нити. Фильтров безопасности нет. Контекст 1024 токена.
+Use the smoke mode to check the pipeline with a reduced workload before starting a full training run:
 
-## Лицензии
-Код — MIT. Права на распространение и коммерческое использование **весов** не проверены; изучите docs/datasets.md до публикации.
+```bash
+QORGPT_SMOKE=1 python scripts/train_tokenizer.py
+QORGPT_SMOKE=1 python scripts/prepare_data.py
+QORGPT_SMOKE=1 python scripts/pretrain.py
+QORGPT_SMOKE=1 python scripts/sft.py
+```
 
-## Обучение через GitHub Actions
-1. Kaggle: подтвердите телефон; Settings → API → создайте legacy key (скачается `kaggle.json`).
-2. GitHub: Settings → Secrets and variables → Actions → секрет `KAGGLE_JSON` с содержимым файла `{"username":"...","key":"..."}`.
-3. Actions → **Check** (тесты и пробный pipeline на CPU) должен быть зелёным.
-4. Actions → **Train Luna** → Run workflow → `smoke`, затем `full`.
+## ☁️ Training on Kaggle
 
-Workflow отправляет код в приватный Kaggle-kernel (T4 x2), ждёт, при необходимости запускает следующую сессию и публикует релиз встроенным токеном GitHub. Отдельный Personal Access Token не нужен, на Kaggle он не передаётся.
-В приватном репозитории ожидание расходует минуты Actions (полное обучение может израсходовать заметную часть бесплатного лимита); в публичном стандартные раннеры бесплатны. Действует недельная квота GPU Kaggle.
+The repository includes a Kaggle notebook and automation for GPU training.
+
+1. Open [`kaggle/luna_training.ipynb`](kaggle/luna_training.ipynb) in Kaggle.
+2. Enable GPU and Internet access.
+3. Configure the required Kaggle Secrets (`GITHUB_TOKEN` and `GITHUB_REPO`) as described in the notebook/docs.
+4. Run a smoke test first.
+5. Start the full training run only after the smoke test succeeds.
+
+The current notebook is wired to the included Luna experiment. For other model experiments, use the appropriate model and training configuration supported by the code.
+
+More details: [Training guide](docs/training.md).
+
+## 💬 Inference & export
+
+The repository contains scripts for chatting with a trained checkpoint and exporting weights:
+
+```bash
+python scripts/chat.py --model path/to/model.pt --tokenizer path/to/tokenizer.model
+```
+
+Export helpers:
+
+```bash
+python scripts/export_pt.py
+python scripts/export_gguf.py
+```
+
+Check each script's options and [Inference documentation](docs/inference.md) before running. GGUF inference can be performed with compatible llama.cpp builds.
+
+## 📁 Repository structure
+
+```text
+QorGPT/
+├── .github/       # GitHub Actions workflows
+├── assets/        # Project logo and images
+├── configs/       # Model and training configurations
+├── docs/          # Architecture, data, training and inference docs
+├── kaggle/        # Kaggle notebooks and setup
+├── qorgpt/        # Model, tokenizer, data and training code
+├── scripts/       # Training, evaluation, chat and export scripts
+└── tests/         # Automated tests
+```
+
+## 🗺️ Roadmap
+
+- [x] Core model and training code
+- [x] Tokenizer and dataset preparation pipeline
+- [x] Pretraining and SFT stages
+- [x] Checkpointing and export tooling
+- [ ] Train and validate individual model experiments
+- [ ] Publish model-specific releases and evaluation reports
+- [ ] Expand supported configurations and training workflows
+
+## ⚠️ Notes
+
+QorGPT is an experimental project. A working training pipeline does not automatically mean that a model has completed training or reached a particular quality level. Model availability, benchmarks and capabilities should be documented separately for each release.
+
+Dataset terms and model-weight redistribution rights may differ from the code license. Review [dataset and licensing notes](docs/datasets.md) before redistributing trained weights.
+
+## 📄 License
+
+The source code is licensed under the [MIT License](LICENSE). Dataset and model-weight licenses must be checked separately.
+
+---
+
+<div align="center">
+
+  **QorGPT**
+
+  *Build. Train. Experiment.*
+
+  <a href="https://github.com/nvmook/QorGPT">Repository</a> ·
+  <a href="https://github.com/nvmook/QorGPT/tree/main/docs">Documentation</a> ·
+  <a href="https://github.com/nvmook/QorGPT/issues">Feedback</a>
+
+</div>
