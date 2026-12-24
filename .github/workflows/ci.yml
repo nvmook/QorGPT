@@ -12,10 +12,10 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: "3.11"}
       - run: pip install -q torch --index-url https://download.pytorch.org/whl/cpu
-      - run: pip install -q -r requirements.txt
+      - run: pip install -q -r requirements.txt -r requirements-bench.txt
       - run: pytest -q
       - name: Пробный pipeline на CPU (крошечная модель)
         run: |
-          for s in train_tokenizer prepare_data pretrain sft evaluate export_pt export_gguf; do
+          for s in train_tokenizer prepare_data pretrain sft evaluate export_pt export_gguf benchmark; do
             echo "=== $s"; python scripts/$s.py
           done
