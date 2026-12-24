@@ -7,7 +7,7 @@ import torch
 from .evaluation import PROMPTS, load_model
 from .generation import generate
 from .tokenizer import CHAT_TEMPLATE, Tokenizer
-from .utils import log, work_dir, write_json
+from .utils import log, model_id, work_dir, write_json
 
 LLAMA_REF = os.environ.get("LLAMA_CPP_REF", "v1.1.1")
 # минимальная доля совпадений greedy-токенов с PyTorch
@@ -21,10 +21,10 @@ def export_weights():
     out.mkdir(parents=True, exist_ok=True)
     model, cfg = load_model(w / "checkpoints" / "sft" / "final.pt", "cpu")
     state = {k: v.detach().cpu().contiguous() for k, v in model.state_dict().items()}
-    torch.save({"model": state, "config": cfg}, out / "luna-0.1.0.pt")
+    torch.save({"model": state, "config": cfg}, out / f"{model_id()}.pt")
     st = {k: v for k, v in state.items() if not (cfg["model"]["tie_weights"] and k == "lm_head.weight")}
-    save_file(st, out / "luna-0.1.0.safetensors", metadata={"format": "pt", "arch": "qorgpt-luna"})
-    back = load_file(out / "luna-0.1.0.safetensors")
+    save_file(st, out / f"{model_id()}.safetensors", metadata={"format": "pt", "arch": "qorgpt-luna"})
+    back = load_file(out / f"{model_id()}.safetensors")
     if back.keys() != st.keys() or any(not torch.equal(back[k], st[k]) for k in st):
         raise RuntimeError("проверка safetensors не пройдена")
     write_json(out / "config.json", cfg)
@@ -45,10 +45,10 @@ def tensor_names(layers, tied):
     return names
 
 
-def write_gguf_f16(model, c, tok, path):
+def write_gguf_f16(model, c, tok, path, title):
     import gguf
     g = gguf.GGUFWriter(str(path), "llama")
-    g.add_name("QorGPT Luna 0.1.0")
+    g.add_name(title)
     g.add_file_type(gguf.LlamaFileType.MOSTLY_F16)
     g.add_context_length(c["max_seq_len"])
     g.add_embedding_length(c["dim"])
@@ -185,13 +185,13 @@ def export_gguf(tools_dir=None):
 
     report = {"llama_cpp_ref": LLAMA_REF, "llama_cpp_commit": commit, "files": {}}
     tmp_f16 = out / "f16.unverified"
-    write_gguf_f16(model, c, tok, tmp_f16)
+    write_gguf_f16(model, c, tok, tmp_f16, f"QorGPT {cfg['name']} {cfg['version']}")
     for kind in ("f16", "q8_0", "q4_k_m"):
-        final = out / f"luna-0.1.0-{kind}.gguf"
+        final = out / f"{model_id()}-{kind}.gguf"
         tmp = tmp_f16 if kind == "f16" else out / f"{kind}.unverified"
         try:
             if kind != "f16":
-                src = out / "luna-0.1.0-f16.gguf"
+                src = out / f"{model_id()}-f16.gguf"
                 run(bins / "llama-quantize", src, tmp, kind.upper())
             score = verify_gguf(bins, tmp, tok, refs)
             need = THRESHOLDS[kind] * (0.5 if cfg.get("smoke") else 1)  # smoke: почти случайная модель
