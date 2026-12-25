@@ -148,3 +148,66 @@ def publish(gh, files, work, tag="v0.1.0", name="QorGPT Luna 0.1.0", body="",
     if release["draft"]:
         release = gh.request("PATCH", f"/releases/{release['id']}", json={"draft": False, "prerelease": prerelease}).json()
     return release["html_url"]
+
+
+def replace_benchmarks(body, table):
+    """Меняет только раздел бенчмарков, остальной текст релиза не трогает."""
+    body = (body or "").replace("\r\n", "\n")
+    start = body.find("## Бенчмарки")
+    if start < 0:
+        return f"{body}\n\n{table}".strip()
+    ends = [i for i in (body.find(m, start) for m in ("\n\nЭкспериментальная", "\n\nSHA256")) if i >= 0]
+    return body[:start] + table + (body[min(ends):] if ends else "")
+
+
+def replace_asset(gh, release, path):
+    """Сначала загружает и проверяет новый файл, и только потом удаляет старый."""
+    path = Path(path)
+    assets = gh.assets(release["id"])
+    temp = path.name + ".new"
+    if temp in assets:
+        gh.request("DELETE", f"/releases/assets/{assets[temp]['id']}", ok=(204,))
+    with open(path, "rb") as f:
+        new = gh.request("POST", f"{release['upload_url'].split('{')[0]}?name={temp}", data=f,
+                         headers={"Content-Type": "application/octet-stream"}).json()
+    if gh.remote_sha256(new) != sha256_file(path):
+        raise PublishError(f"{temp} загрузился с ошибкой; старый {path.name} не тронут")
+    if path.name in assets:
+        gh.request("DELETE", f"/releases/assets/{assets[path.name]['id']}", ok=(204,))
+    gh.request("PATCH", f"/releases/assets/{new['id']}", json={"name": path.name})
+
+
+def update_benchmarks(gh, tag, report, work):
+    from .benchmarks import markdown_table
+    if not report.get("tasks"):
+        raise PublishError(f"новых результатов нет, релиз не изменён: {report.get('errors') or report}")
+    if report.get("limit"):
+        raise PublishError("это проверочный прогон с limit: релиз не изменён")
+    gh.check_access()
+    release = gh.find_release(tag)
+    if release is None:
+        raise PublishError(f"релиза {tag} нет")
+    assets = gh.assets(release["id"])
+
+    def download(name):
+        if name not in assets:
+            return None
+        r = gh.request("GET", assets[name]["url"], headers={"Accept": "application/octet-stream"})
+        return json.loads(r.content)
+
+    # старые значения остаются для задач, которые в этот раз не посчитались
+    old = download("benchmarks.json") or {}
+    merged = {"tasks": {**(old.get("tasks") or {}), **report["tasks"]}, "limit": None}
+    merged["errors"] = {k: v for k, v in (report.get("errors") or {}).items() if k not in merged["tasks"]}
+    work = Path(work)
+    write_json(work / "benchmarks.json", merged)
+    replace_asset(gh, release, work / "benchmarks.json")
+    manifest = download("manifest.json")
+    if manifest:
+        manifest["files"]["benchmarks.json"] = {"sha256": sha256_file(work / "benchmarks.json"),
+                                                "bytes": (work / "benchmarks.json").stat().st_size}
+        write_json(work / "manifest.json", manifest)
+        replace_asset(gh, release, work / "manifest.json")
+    gh.request("PATCH", f"/releases/{release['id']}",
+               json={"body": replace_benchmarks(release.get("body"), markdown_table(merged))})
+    return release["html_url"]
