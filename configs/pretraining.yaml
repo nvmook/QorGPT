@@ -1,13 +1,16 @@
 data:
-  train_tokens: 300000000
+  train_tokens: 400000000   # 180M английского, 180M русского, 40M Python
   val_fraction: 0.005
   shard_tokens: 10000000
   min_chars: 200
   max_chars: 20000
   # share = доля обучающих ТОКЕНОВ (не документов)
   sources:
-    - {name: fineweb, path: HuggingFaceFW/fineweb-edu, config: sample-10BT, field: text, share: 0.6}
-    - {name: wiki_ru, path: wikimedia/wikipedia, config: 20231101.ru, field: text, share: 0.4}
+    - {name: fineweb, path: HuggingFaceFW/fineweb-edu, config: sample-10BT, field: text, share: 0.45}
+    # русский: 120M Википедия + 60M веб = 180M, поровну с английским
+    - {name: wiki_ru, path: wikimedia/wikipedia, config: 20231101.ru, field: text, share: 0.30}
+    - {name: web_ru, path: HuggingFaceFW/fineweb-2, config: rus_Cyrl, field: text, share: 0.15}
+    - {name: python, path: Nan-Do/code-search-net-python, field: code, share: 0.10}
 train:
   batch: 32            # последовательностей на один optimizer step (все GPU вместе)
   micro_batch: 8       # на одной GPU; при OOM уменьшается автоматически
