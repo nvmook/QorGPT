@@ -39,13 +39,15 @@ try:
     if missing:
         raise PublishError(f"нет файлов: {missing}")
     ev = read_json(dist / "evaluation.json")
-    body = (f"{name} {version}: {ev['parameters']:,} параметров, ChatML, RU/EN.\n\n"
-            f"Pretraining val loss: {ev['pretraining']['val_loss']:.3f}; "
-            f"SFT val loss: {ev['sft']['best_val_loss']:.3f}.\n\n"
-            markdown_table(read_json(dist / "benchmarks.json")) + "\n\n"
-            "Экспериментальная маленькая модель: возможны ошибки и выдумки (см. evaluation.txt).\n"
-            "Лицензии и происхождение данных: docs/datasets.md. Права на коммерческое использование "
-            "весов не проверены.\n\nSHA256 — в manifest.json. Части *.partNNN объединяются через cat.")
+    body = "\n\n".join([
+        f"{name} {version}: {ev['parameters']:,} параметров, ChatML, RU/EN.",
+        f"Pretraining val loss: {ev['pretraining']['val_loss']:.3f}; "
+        f"SFT val loss: {ev['sft']['best_val_loss']:.3f}.",
+        markdown_table(read_json(dist / "benchmarks.json")),
+        "Экспериментальная маленькая модель: возможны ошибки и выдумки (см. evaluation.txt).\n"
+        "Лицензии и происхождение данных: docs/datasets.md. Права на коммерческое использование "
+        "весов не проверены.",
+        "SHA256 — в manifest.json. Части *.partNNN объединяются через cat."])
     print("Релиз:", publish(gh, [dist / n for n in names], dist, a.tag, f"QorGPT {name} {version}", body=body,
                             prerelease=a.prerelease,
                             resume_published=a.resume_published))
