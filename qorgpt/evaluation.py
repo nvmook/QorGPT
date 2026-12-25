@@ -13,7 +13,11 @@ PROMPTS = [
     ("instruction", "Перечисли три фрукта через запятую."),
     ("math", "Сколько будет 17 + 25?"),
     ("code", "Write a Python function that returns the square of a number."),
+    ("recipe_ru", "Дай рецепт винегрета."),
+    ("recipe_en", "How do I make bread?"),
 ]
+NO_CODE = ("recipe_ru", "recipe_en")
+CODE_MARKS = ("```", "def ", "import ", "print(")
 CHECKS = {"english": "tokyo", "math": "42"}  # только то, что можно проверить строкой
 
 
@@ -40,6 +44,8 @@ def evaluate(out_dir=None):
         r = {"kind": kind, "prompt": q, "answer": answer}
         if kind in CHECKS:
             r["auto_check_passed"] = CHECKS[kind] in answer.lower()
+        if kind in NO_CODE:
+            r["no_unwanted_code"] = not any(m in answer for m in CODE_MARKS)
         results.append(r)
     report = {
         "parameters": model.num_parameters(),
@@ -58,5 +64,7 @@ def evaluate(out_dir=None):
         lines.append(f"\n[{r['kind']}] {r['prompt']}\n{r['answer']}")
         if "auto_check_passed" in r:
             lines.append(f"auto_check_passed: {r['auto_check_passed']}")
+        if "no_unwanted_code" in r:
+            lines.append(f"no_unwanted_code: {r['no_unwanted_code']}")
     (out_dir / "evaluation.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return report
