@@ -110,10 +110,24 @@ def mmlu_prompt(question, choices):
     return f"Вопрос: {question}\n{options}Ответ:"
 
 
+def select_test_files(files, subjects=57):
+    """test-файлы всех предметов; поддерживает обе раскладки parquet-ветки HF."""
+    picked = sorted(f for f in files if f.endswith(".parquet") and
+                    (f.endswith("-test.parquet") or "test" in f.split("/")[:-1]))
+    found = {f.split("/")[0] for f in picked}
+    if len(found) != subjects:  # частичный набор дал бы несравнимую цифру
+        raise RuntimeError(f"MMLU-RU: предметов {len(found)} из {subjects}; файлы в репозитории: {sorted(files)[:8]}")
+    return picked
+
+
 def run_mmlu_ru(model, tok, limit):
     # репозиторий содержит скрипт, который datasets>=4 не запускает: берём его же parquet-версию
-    rows = _test_split("parquet", data_files={"test": "hf://datasets/NLPCoreTeam/mmlu_ru@refs%2Fconvert%2Fparquet/"
-                                              "*/mmlu_ru-test.parquet"})
+    from datasets import load_dataset
+    from huggingface_hub import HfApi, hf_hub_download
+    repo, rev = "NLPCoreTeam/mmlu_ru", "refs/convert/parquet"
+    files = select_test_files(HfApi().list_repo_files(repo, repo_type="dataset", revision=rev))
+    local = [hf_hub_download(repo, f, repo_type="dataset", revision=rev) for f in files]
+    rows = load_dataset("parquet", data_files={"test": local}, split="test")
     if limit:
         rows = rows.select(range(0, len(rows), max(1, len(rows) // limit))[:limit])
     pairs, answers = [], []
