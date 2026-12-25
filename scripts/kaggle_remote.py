@@ -26,11 +26,40 @@ try:
     ks.restore_previous()
     ks.run_script("train_tokenizer.py")
     ks.run_script("prepare_data.py")
-    if ks.train("pretraining", 10.5) and ks.train("sft", 10.5):
+    if ks.train("pretraining", 9.5) and ks.train("sft", 9.5):  # запас на экспорт и бенчмарки
         for name in ("evaluate.py", "export_pt.py", "export_gguf.py", "benchmark.py"):
             ks.run_script(name)
         shutil.make_archive("/kaggle/working/luna_dist", "zip", Path(os.environ["QORGPT_WORK"]) / "dist")
         result["complete"] = True
+except BaseException as e:
+    result["error"] = f"{type(e).__name__}: {e}"
+    traceback.print_exc()
+Path("/kaggle/working/result.json").write_text(json.dumps(result))
+'''
+
+
+BENCH_KERNEL = '''import base64, hashlib, io, json, os, shutil, subprocess, sys, tarfile, traceback, urllib.request
+from pathlib import Path
+TOKEN, BASE, MODEL_FILE = __TOKEN__, __BASE__, __MODEL__
+CODE, FILES = Path("/kaggle/temp/QorGPT"), Path("/kaggle/temp/release")
+CODE.mkdir(parents=True, exist_ok=True)
+FILES.mkdir(parents=True, exist_ok=True)
+tarfile.open(fileobj=io.BytesIO(base64.b64decode(__CODE__)), mode="r:gz").extractall(CODE)
+os.environ.update(QORGPT_WORK="/kaggle/temp/work", QORGPT_SMOKE="0", HF_HOME="/kaggle/temp/hf",
+                  QORGPT_MODEL_NAME=__NAME__, QORGPT_MODEL_VERSION=__VERSION__)
+result = {"token": TOKEN, "complete": False, "error": None}
+try:
+    for name in ("manifest.json", MODEL_FILE, "tokenizer.model"):
+        urllib.request.urlretrieve(BASE + name, FILES / name)
+    manifest = json.loads((FILES / "manifest.json").read_text())["files"]
+    for name in (MODEL_FILE, "tokenizer.model"):
+        if hashlib.sha256((FILES / name).read_bytes()).hexdigest() != manifest[name]["sha256"]:
+            raise RuntimeError("SHA256 не совпал: " + name)
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-r", str(CODE / "requirements.txt")], check=True)
+    subprocess.run([sys.executable, str(CODE / "scripts/benchmark.py"), "--model", str(FILES / MODEL_FILE),
+                    "--tokenizer", str(FILES / "tokenizer.model")], check=True)
+    shutil.copy("/kaggle/temp/work/dist/benchmarks.json", "/kaggle/working/benchmarks.json")
+    result["complete"] = True
 except BaseException as e:
     result["error"] = f"{type(e).__name__}: {e}"
     traceback.print_exc()
@@ -60,23 +89,31 @@ def slug(mode, session):
     return f"{model_id().replace('.', '-')}-{mode}-{'a' if session % 2 else 'b'}"
 
 
-def build_kernel(folder, user, mode, session, token):
+def bench_slug():
+    return f"{model_id().replace('.', '-')}-bench"
+
+
+def build_kernel(folder, user, mode, session, token, repo=None):
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         for name in CODE_DIRS:
             tar.add(ROOT / name, arcname=name,
                     filter=lambda i: None if "__pycache__" in i.name else i)
     folder.mkdir(parents=True, exist_ok=True)
-    code = (KERNEL.replace("__TOKEN__", repr(token)).replace("__SMOKE__", str(mode == "smoke"))
+    name_, version = model_info()
+    base = f"https://github.com/{repo}/releases/download/{name_.lower()}-v{version}/"
+    template = BENCH_KERNEL if repo else KERNEL
+    code = (template.replace("__BASE__", repr(base)).replace("__MODEL__", repr(f"{model_id()}.pt"))
+            .replace("__TOKEN__", repr(token)).replace("__SMOKE__", str(mode == "smoke"))
             .replace("__NAME__", repr(model_info()[0])).replace("__VERSION__", repr(model_info()[1]))
             .replace("__CODE__", repr(base64.b64encode(buf.getvalue()).decode())))
     (folder / "train.py").write_text(code, encoding="utf-8")
-    name = slug(mode, session)
+    name = bench_slug() if repo else slug(mode, session)
     meta = {"id": f"{user}/{name}", "title": name, "code_file": "train.py", "language": "python",
             "kernel_type": "script", "is_private": True, "enable_gpu": True, "enable_internet": True,
             "machine_shape": "NvidiaTeslaT4",  # T4 x2
             "dataset_sources": [], "competition_sources": [], "model_sources": [],
-            "kernel_sources": [f"{user}/{slug(mode, session - 1)}"] if session > 1 else []}
+            "kernel_sources": [f"{user}/{slug(mode, session - 1)}"] if session > 1 and not repo else []}
     (folder / "kernel-metadata.json").write_text(json.dumps(meta, indent=2))
     return meta
 
@@ -88,17 +125,19 @@ def output(**kv):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("command", choices=["start", "watch"])
+    ap.add_argument("command", choices=["start", "watch", "benchmark", "benchmark-watch"])
     ap.add_argument("--mode", choices=["smoke", "full"], required=True)
     ap.add_argument("--session", type=int, default=1)
     ap.add_argument("--token", required=True, help="метка запуска: отсекает старые результаты")
     ap.add_argument("--hours", type=float, default=5.3)
     a = ap.parse_args()
     user = credentials()
-    ref = f"{user}/{slug(a.mode, a.session)}"
-    if a.command == "start":
+    bench = a.command.startswith("benchmark")
+    ref = f"{user}/{bench_slug() if bench else slug(a.mode, a.session)}"
+    if a.command in ("start", "benchmark"):
         folder = Path("kernel")
-        build_kernel(folder, user, a.mode, a.session, a.token)
+        build_kernel(folder, user, a.mode, a.session, a.token,
+                     os.environ["GITHUB_REPOSITORY"] if bench else None)
         code, text = kaggle("kernels", "push", "-p", str(folder))
         print(text)
         if code or re.search(r"error|not valid", text, re.I):
@@ -132,6 +171,11 @@ def main():
         raise SystemExit(f"ошибка на Kaggle: {result['error']} (лог: kernel {ref})")
     if not result["complete"]:
         output(state="continue")
+        return
+    if bench:
+        Path("work/dist").mkdir(parents=True, exist_ok=True)
+        Path("work/dist/benchmarks.json").write_bytes((out / "benchmarks.json").read_bytes())
+        output(state="done")
         return
     import zipfile
     zipfile.ZipFile(out / "luna_dist.zip").extractall("work/dist")
