@@ -48,6 +48,14 @@ class BenchTest(unittest.TestCase):
         self.assertEqual(c.truncate_completion("    return 1\n\ndef g():\n    pass"), "    return 1\n")
         self.assertEqual(c.extract_code("Sure:\n```python\nx = 1\n```\ndone"), "x = 1\n")
 
+    def test_mmlu_file_selection(self):
+        for layout in ("{}/mmlu_ru-test.parquet", "{}/test/0000.parquet"):
+            files = [layout.format(x) for x in ("anatomy", "virology")]
+            extra = ["README.md", "anatomy/mmlu_ru-val.parquet", "anatomy/val/0000.parquet"]
+            self.assertEqual(b.select_test_files(files + extra, subjects=2), files)
+        with self.assertRaises(RuntimeError):
+            b.select_test_files(["anatomy/test/0000.parquet"], subjects=2)
+
     def test_update_release(self):
         api = Api()
         api.releases = [{"id": 1, "tag_name": "luna-v0.2", "draft": False, "html_url": "page",
