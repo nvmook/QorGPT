@@ -1,12 +1,16 @@
 data:
   val_fraction: 0.01
   system_prob: 0.3
+  # меньший по токенам ответов язык повторяется, пока не догонит больший (ничего не урезается)
+  balance_languages: true
   sources:
-    - {name: smoltalk, path: HuggingFaceTB/smol-smoltalk, max_examples: 100000}
+    - {name: smoltalk, path: HuggingFaceTB/smol-smoltalk, lang: en, max_examples: 100000}
     # репозитории IlyaGusev содержат скрипт загрузки, который datasets>=4 не запускает,
     # поэтому читается тот же файл данных напрямую
-    - {name: saiga, path: IlyaGusev/ru_turbo_saiga, file: ru_turbo_saiga.jsonl.zst, max_examples: 30000}
-    - {name: alpaca, path: IlyaGusev/ru_turbo_alpaca, file: ru_turbo_alpaca.jsonl.zst, max_examples: 30000}
+    - {name: saiga, path: IlyaGusev/ru_turbo_saiga, file: ru_turbo_saiga.jsonl.zst, lang: ru, max_examples: 200000}
+    - {name: alpaca, path: IlyaGusev/ru_turbo_alpaca, file: ru_turbo_alpaca.jsonl.zst, lang: ru, max_examples: 200000}
+    # код в чате только как ответ на просьбу о коде; доля намеренно небольшая и не участвует в балансе
+    - {name: python, path: flytech/python-codes-25k, file: python-codes-25k.jsonl, lang: code, intro_input: true, max_examples: 8000}
 train:
   epochs: 3
   batch: 32
