@@ -33,7 +33,7 @@ def is_validation(h, fraction) -> bool:
     return (h % 100000) < int(fraction * 100000)
 
 
-def to_messages(row):
+def to_messages(row, intro_input=False):
     """messages / conversations / alpaca -> [{role, content}] или None, если пример негоден."""
     if str(row.get("label") or "").lower() in BAD_LABELS:
         return None
@@ -42,9 +42,12 @@ def to_messages(row):
         if not row.get("instruction") or not row.get("output"):
             return None
         extra = row.get("input") or ""
+        answer = row["output"]
+        if intro_input:  # в этом датасете input — начало ответа, а не часть вопроса
+            answer, extra = f"{extra}\n{answer}" if extra else answer, ""
         extra = "" if extra.strip() in ("<noinput>", "") else "\n\n" + extra
         turns = [{"role": "user", "content": row["instruction"] + extra},
-                 {"role": "assistant", "content": row["output"]}]
+                 {"role": "assistant", "content": answer}]
     out = []
     for m in turns:
         role = m.get("role") or m.get("from")
@@ -176,6 +179,30 @@ def prepare_pretrain(cfg, tok, out_dir):
     return summary
 
 
+def balance_indices(langs, targets, seed):
+    """Какие примеры повторить, чтобы у языков сравнялись токены ответов."""
+    totals = {}
+    for lang, n in zip(langs, targets):
+        totals[lang] = totals.get(lang, 0) + n
+    before = dict(totals)
+    spoken = [x for x in ("en", "ru") if x in totals]
+    goal = max(totals[x] for x in spoken)
+    rng = random.Random(seed)
+    extra, repeats = [], {}
+    for lang in spoken:  # код не повторяется и не поднимается до уровня языков
+        pool = [i for i, x in enumerate(langs) if x == lang]
+        order, added = [], 0
+        while totals[lang] < goal:
+            if not order:
+                order = rng.sample(pool, len(pool))
+            i = order.pop()
+            extra.append(i)
+            totals[lang] += targets[i]
+            added += 1
+        repeats[lang] = added
+    return extra, {"before": before, "after": totals, "repeated_examples": repeats}
+
+
 def prepare_sft(cfg, tok, out_dir):
     d = cfg["sft"]["data"]
     out = Path(out_dir)
@@ -186,6 +213,7 @@ def prepare_sft(cfg, tok, out_dir):
     splits = {"train": ([], []), "val": ([], [])}
     lengths = {"train": [], "val": []}
     seen, stats = set(), {}
+    train_langs = []
     rng = random.Random(cfg["seed"])
     system = ["You are a helpful assistant.", "Ты полезный ассистент."]
     for src in d["sources"]:
@@ -194,7 +222,7 @@ def prepare_sft(cfg, tok, out_dir):
         for row in iter_rows(src["path"], src.get("config"), src.get("file")):
             if st["kept"] >= limit:
                 break
-            msgs = to_messages(row)
+            msgs = to_messages(row, src.get("intro_input", False))
             if msgs is None:
                 st["invalid"] += 1
                 continue
@@ -214,17 +242,29 @@ def prepare_sft(cfg, tok, out_dir):
             splits[split][0].append(np.array(ids, dtype=np.uint16))
             splits[split][1].append(np.array(labels, dtype=np.int32))
             lengths[split].append(len(ids))
+            if split == "train":
+                train_langs.append(src["lang"])
             st["kept"] += 1
         if st["kept"] == 0:
             raise DatasetUnavailable(f"{src['name']}: ни одного пригодного примера (формат изменился?) {st}")
         log(f"  SFT {src['name']}: {st}")
+    balance = None
+    if d.get("balance_languages") and splits["train"][0]:
+        extra, balance = balance_indices(
+            train_langs, [int((y != -100).sum()) for y in splits["train"][1]], cfg["seed"])
+        for i in extra:
+            splits["train"][0].append(splits["train"][0][i])
+            splits["train"][1].append(splits["train"][1][i])
+            lengths["train"].append(lengths["train"][i])
+        log(f"  баланс языков SFT: {balance}")
     for name, (ids, labels) in splits.items():
         if not ids:
             raise DatasetUnavailable(f"пустой SFT split: {name}")
         np.save(out / f"{name}_ids.npy", np.concatenate(ids))
         np.save(out / f"{name}_labels.npy", np.concatenate(labels))
         np.save(out / f"{name}_len.npy", np.array(lengths[name], dtype=np.int64))
-    summary = {"examples": {k: len(v) for k, v in lengths.items()}, "sources": stats}
+    summary = {"examples": {k: len(v) for k, v in lengths.items()}, "sources": stats,
+               "language_balance": balance}
     write_json(out / "summary.json", summary)
     return summary
 
