@@ -30,16 +30,18 @@ class DataTest(unittest.TestCase):
                                           val_fraction=0.05, min_chars=20)
 
         def rows(path, *a, **k):
-            step = 3 if "wiki" in path else 1
+            step = 3 if "wiki" in path else 2 if "fineweb-2" in path else 1
             for i in range(5000):
-                yield {"text": f"{path} {i // 2} " + "x" * (500 * step)}  # каждая строка дважды
+                text = f"{path} {i // 2} " + "x" * (500 * step)  # каждая строка дважды
+                yield {"text": text, "code": text}
 
         with tempfile.TemporaryDirectory() as d, mock.patch.object(ds, "iter_rows", rows), \
                 mock.patch.object(ds, "log", lambda *a: None):
             s = ds.prepare_pretrain(cfg, FakeTok(), d)
             self.assertEqual(s["train_tokens"], 10000)
-            self.assertEqual(s["sources"]["fineweb"]["tokens"], 6000)
-            self.assertEqual(s["sources"]["wiki_ru"]["tokens"], 4000)
+            self.assertEqual(s["sources"]["fineweb"]["tokens"], 4500)
+            self.assertEqual(s["sources"]["wiki_ru"]["tokens"] + s["sources"]["web_ru"]["tokens"], 4500)
+            self.assertEqual(s["sources"]["python"]["tokens"], 1000)
             size = sum(f.stat().st_size for f in Path(d).glob("train_*.bin")) // 2
             self.assertEqual(size, 10000)
             hashes = np.concatenate([np.load(f) for f in Path(d).glob("*.hashes.npy")])
@@ -51,6 +53,39 @@ class DataTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(ds, "iter_rows", lambda *a, **k: iter([])):
             with self.assertRaises(ds.DatasetUnavailable):
                 ds.prepare_pretrain(cfg, FakeTok(), d)
+
+    def test_intro_input_goes_to_answer(self):
+        m = ds.to_messages({"instruction": "q", "input": "Sure:", "output": "code"}, intro_input=True)
+        self.assertEqual([x["content"] for x in m], ["q", "Sure:\ncode"])
+
+    def test_language_balance(self):
+        langs = ["en"] * 10 + ["ru"] * 3 + ["code"]
+        targets = [100] * 10 + [50, 60, 70, 40]
+        extra, info = ds.balance_indices(langs, targets, 1)
+        self.assertTrue(all(langs[i] == "ru" for i in extra))  # английский не трогается
+        self.assertEqual((info["after"]["en"], info["after"]["code"]), (1000, 40))
+        self.assertTrue(1000 <= info["after"]["ru"] < 1070)
+
+    def test_prepare_sft_balanced(self):
+        class Tok:
+            def chat_example(self, msgs):
+                n = len(msgs[-1]["content"])
+                return [1] * (n + 2), [-100, -100] + [5] * n
+
+        def rows(path, *a, **k):
+            count = 300 if "smoltalk" in path else 40
+            for i in range(count):
+                yield {"instruction": f"{path} {i}", "output": f"{path[:5]}{i:04d}" * 3}
+
+        cfg = load_config(smoke=False)
+        cfg["sft"]["data"]["val_fraction"] = 0.1
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ds, "iter_rows", rows), \
+                mock.patch.object(ds, "log", lambda *a: None):
+            s = ds.prepare_sft(cfg, Tok(), d)
+            after = s["language_balance"]["after"]
+            self.assertLess(abs(after["en"] - after["ru"]), 100)
+            data = ds.SftData(d, "train")
+            self.assertEqual(int(data.ntargets.sum()), sum(after.values()))
 
     def test_sft_batches(self):
         with tempfile.TemporaryDirectory() as d:
