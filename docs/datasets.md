@@ -2,8 +2,11 @@
 
 | Датасет | Этап | Лицензия по карточке | Замечания |
 |---|---|---|---|
-| HuggingFaceFW/fineweb-edu (sample-10BT) | pretrain 60% | ODC-By 1.0 | веб-тексты; нужна атрибуция |
-| wikimedia/wikipedia (20231101.ru) | pretrain 40% | CC BY-SA / GFDL | атрибуция, share-alike |
+| HuggingFaceFW/fineweb-edu (sample-10BT) | pretrain 45% | ODC-By 1.0 | веб-тексты; нужна атрибуция |
+| wikimedia/wikipedia (20231101.ru) | pretrain 30% | CC BY-SA / GFDL | атрибуция, share-alike |
+| HuggingFaceFW/fineweb-2 (rus_Cyrl) | pretrain 15% | ODC-By 1.0 | русские веб-тексты; также условия CommonCrawl |
+| Nan-Do/code-search-net-python | pretrain 10% | Apache-2.0 | функции из GitHub; лицензии исходных репозиториев различаются |
+| flytech/python-codes-25k | SFT | MIT | задачи на Python |
 | HuggingFaceTB/smol-smoltalk | SFT | Apache-2.0 | синтетические диалоги |
 | IlyaGusev/ru_turbo_saiga | SFT | CC BY 4.0 | сгенерировано ChatGPT |
 | IlyaGusev/ru_turbo_alpaca | SFT | CC BY 4.0 | см. ниже |
@@ -13,4 +16,6 @@
 Лицензии указаны по карточкам на момент подготовки проекта и не являются юридическим заключением.
 
 ## Обработка
-NFC, удаление управляющих символов, отсев коротких и пустых, дедупликация по SHA1 (точные дубликаты), validation по хешу. 60/40 считается по токенам train-части. Состав фиксируется в `summary.json`.
+NFC, удаление управляющих символов, отсев коротких и пустых, дедупликация по SHA1 (точные дубликаты), validation по хешу. доли считаются по токенам train-части. Состав фиксируется в `summary.json`.
+
+SFT: меньший по токенам ответов язык повторяется до равенства; цифры до и после в `summary.json` (`language_balance`). Повторы не добавляют новых знаний.
