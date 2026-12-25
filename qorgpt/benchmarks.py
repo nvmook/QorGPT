@@ -1,4 +1,7 @@
-"""Стандартные бенчмарки через lm-evaluation-harness. Импорт не требует torch."""
+"""lm-evaluation-harness + MMLU-RU, HumanEval, MBPP. Импорт не требует torch."""
+import math, traceback
+
+from .codeeval import extract_code, run_program, truncate_completion
 
 # задача: (метрика, уровень случайного угадывания в %, примерно)
 TASKS = {
@@ -29,46 +32,63 @@ def parse_results(raw):
 
 
 def markdown_table(report):
-    if not report or "tasks" not in report:
-        return f"## Бенчмарки\nНе измерены: {(report or {}).get('error', 'нет benchmarks.json')}"
-    lines = ["## Бенчмарки", "", "| Задача | Метрика | Значение | Погрешность | Случайный уровень |",
-             "|---|---|---|---|---|"]
-    for task, r in report["tasks"].items():
-        err = "—" if r["stderr"] is None else f"±{r['stderr']:.2f}%"
-        lines.append(f"| {task} | {r['metric']} | {r['value']:.2f}% | {err} | ~{r['chance']}% |")
+    report = report or {"error": "нет benchmarks.json"}
+    tasks, errors = report.get("tasks") or {}, dict(report.get("errors") or {})
+    if "error" in report:
+        errors["все"] = report["error"]
+    lines = ["## Бенчмарки"]
+    if tasks:
+        lines += ["", "| Задача | Метрика | Значение | Погрешность | Случайный уровень |", "|---|---|---|---|---|"]
+        for task, r in tasks.items():
+            err = "—" if r["stderr"] is None else f"±{r['stderr']:.2f}%"
+            chance = "—" if r["chance"] is None else f"~{r['chance']}%"
+            lines.append(f"| {task} | {r['metric']} | {r['value']:.2f}% | {err} | {chance} |")
+        lines.append("\nMMLU-RU: 0-shot. HumanEval и MBPP: pass@1, greedy, своя реализация запуска; "
+                     "сравнивать с чужими цифрами напрямую нельзя.")
+    for name, message in errors.items():
+        lines.append(f"\nНе измерены ({name}): {message}")
     if report.get("limit"):
         lines.append(f"\nПроверочный прогон: только {report['limit']} примеров на задачу.")
     return "\n".join(lines)
 
 
-def run_benchmarks(model, tok, limit=None, batch_size=32):
-    import lm_eval
+def accuracy_row(metric, hits, chance):
+    p = sum(hits) / len(hits)
+    return {"metric": metric, "value": 100 * p, "stderr": 100 * math.sqrt(p * (1 - p) / len(hits)),
+            "chance": chance}
+
+
+def score_pairs(model, tok, pairs, batch_size=32):
+    """pairs: (входы, продолжение) -> [(logprob, совпало ли с greedy)]."""
     import torch
+    device = next(model.parameters()).device
+    order = sorted(range(len(pairs)), key=lambda i: len(pairs[i][0]))
+    out = [None] * len(pairs)
+    with torch.inference_mode():
+        for start in range(0, len(order), batch_size):
+            part = order[start:start + batch_size]
+            width = max(len(pairs[i][0]) for i in part)
+            x = torch.full((len(part), width), tok.eos_id, dtype=torch.long, device=device)
+            for row, i in enumerate(part):  # right padding: causal модели маска не нужна
+                x[row, :len(pairs[i][0])] = torch.tensor(pairs[i][0], device=device)
+            logp = torch.log_softmax(model(x).float(), -1)
+            for row, i in enumerate(part):
+                ids, cont = pairs[i]
+                scores = logp[row, len(ids) - len(cont):len(ids)]
+                target = torch.tensor(cont, device=device)
+                out[i] = (float(scores.gather(1, target[:, None]).sum()),
+                          bool((scores.argmax(-1) == target).all()))
+    return out
+
+
+def run_lm_eval(model, tok, limit):
+    import lm_eval
     from lm_eval.api.model import LM
 
-    max_len = model.cfg["max_seq_len"]
-    device = next(model.parameters()).device
-
     class LunaLM(LM):
-        @torch.inference_mode()
         def loglikelihood(self, requests):
-            pairs = [encode_pair(tok, *r.args, max_len) for r in requests]
-            order = sorted(range(len(pairs)), key=lambda i: len(pairs[i][0]))
-            out = [None] * len(pairs)
-            for start in range(0, len(order), batch_size):
-                part = order[start:start + batch_size]
-                width = max(len(pairs[i][0]) for i in part)
-                x = torch.full((len(part), width), tok.eos_id, dtype=torch.long, device=device)
-                for row, i in enumerate(part):  # right padding: causal модели маска не нужна
-                    x[row, :len(pairs[i][0])] = torch.tensor(pairs[i][0], device=device)
-                logp = torch.log_softmax(model(x).float(), -1)
-                for row, i in enumerate(part):
-                    ids, cont = pairs[i]
-                    scores = logp[row, len(ids) - len(cont):len(ids)]
-                    target = torch.tensor(cont, device=device)
-                    out[i] = (float(scores.gather(1, target[:, None]).sum()),
-                              bool((scores.argmax(-1) == target).all()))
-            return out
+            return score_pairs(model, tok, [encode_pair(tok, *r.args, model.cfg["max_seq_len"])
+                                            for r in requests])
 
         def loglikelihood_rolling(self, requests):
             raise NotImplementedError
@@ -78,3 +98,72 @@ def run_benchmarks(model, tok, limit=None, batch_size=32):
 
     results = lm_eval.simple_evaluate(model=LunaLM(), tasks=list(TASKS), limit=limit)
     return parse_results(results["results"])
+
+
+def _test_split(path, config=None, **kw):
+    from datasets import load_dataset
+    return load_dataset(path, config, split="test", **kw)
+
+
+def mmlu_prompt(question, choices):
+    options = "".join(f"{letter}. {c}\n" for letter, c in zip("ABCD", choices))
+    return f"Вопрос: {question}\n{options}Ответ:"
+
+
+def run_mmlu_ru(model, tok, limit):
+    # репозиторий содержит скрипт, который datasets>=4 не запускает: берём его же parquet-версию
+    rows = _test_split("parquet", data_files={"test": "hf://datasets/NLPCoreTeam/mmlu_ru@refs%2Fconvert%2Fparquet/"
+                                              "*/mmlu_ru-test.parquet"})
+    if limit:
+        rows = rows.select(range(0, len(rows), max(1, len(rows) // limit))[:limit])
+    pairs, answers = [], []
+    for r in rows:
+        prompt = mmlu_prompt(r["question_ru"], r["choices_ru"])
+        pairs += [encode_pair(tok, prompt, f" {x}", model.cfg["max_seq_len"]) for x in "ABCD"]
+        answers.append(int(r["answer"]))
+    scores = [s for s, _ in score_pairs(model, tok, pairs)]
+    hits = [max(range(4), key=lambda j: scores[4 * i + j]) == a for i, a in enumerate(answers)]
+    return accuracy_row("acc", hits, 25)
+
+
+def _complete(model, tok, ids):
+    from .generation import generate
+    new = generate(model, ids, max_new_tokens=384, eos_ids=(tok.eos_id, tok.im_end), temperature=0,
+                   repetition_penalty=1.0)
+    return tok.decode(new)
+
+
+def run_humaneval(model, tok, limit):
+    rows = _test_split("openai/openai_humaneval")
+    hits = []
+    for r in list(rows)[:limit]:
+        body = truncate_completion(_complete(model, tok, [tok.bos_id] + tok.encode(r["prompt"])))
+        hits.append(run_program(f"{r['prompt']}{body}\n{r['test']}\ncheck({r['entry_point']})"))
+    return accuracy_row("pass@1", hits, None)
+
+
+def run_mbpp(model, tok, limit):
+    rows = _test_split("google-research-datasets/mbpp", "sanitized")
+    hits = []
+    for r in list(rows)[:limit]:
+        ask = f"{r['prompt']}\nThe function must pass this test:\n{r['test_list'][0]}"
+        code = extract_code(_complete(model, tok, tok.chat_prompt([{"role": "user", "content": ask}])))
+        hits.append(run_program("\n".join([code, *r["test_imports"], *r["test_list"]])))
+    return accuracy_row("pass@1", hits, None)
+
+
+def run_benchmarks(model, tok, limit=None):
+    """Возвращает (результаты, ошибки): сбой одного набора не теряет остальные."""
+    code_limit = min(limit, 3) if limit else None
+    tasks, errors = {}, {}
+    for name, run in (("lm-eval", lambda: run_lm_eval(model, tok, limit)),
+                      ("mmlu_ru", lambda: {"mmlu_ru": run_mmlu_ru(model, tok, limit)}),
+                      ("humaneval", lambda: {"humaneval": run_humaneval(model, tok, code_limit)}),
+                      ("mbpp", lambda: {"mbpp": run_mbpp(model, tok, code_limit)})):
+        try:
+            tasks.update(run())
+            print(f"готово: {name}", flush=True)
+        except Exception as e:
+            traceback.print_exc()
+            errors[name] = f"{type(e).__name__}: {e}"[:300]
+    return tasks, errors
