@@ -1,11 +1,11 @@
 """Очистка, загрузка, токенизация и packing. Импорт не требует torch."""
-import hashlib, random, re, time
+import collections, glob, hashlib, json, random, re, time
 from pathlib import Path
 
 import numpy as np
 
 from .tokenizer import ROLES, normalize
-from .utils import log, read_json, write_json
+from .utils import ROOT, log, read_json, write_json
 
 ROLE_MAP = {"human": "user", "gpt": "assistant", "bot": "assistant"}
 BAD_LABELS = {"bad", "wrong", "incorrect", "trash"}
@@ -21,7 +21,21 @@ def clean_document(text, min_chars=200, max_chars=20000):
     text = normalize(text[:max_chars])
     text = re.sub(r"[ \t]+\n", "\n", text)
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
-    return text if len(text) >= min_chars else None
+    if len(text) < min_chars or is_repetitive(text):
+        return None
+    return text
+
+
+def is_repetitive(text, min_words=50):
+    """Зацикленный текст: почти одинаковые строки или один и тот же 4-грамм снова и снова."""
+    lines = [l.strip() for l in text.split("\n") if l.strip()]
+    if len(lines) >= 8 and len(set(lines)) / len(lines) < 0.3:
+        return True
+    words = text.split()
+    if len(words) < min_words:
+        return False
+    grams = collections.Counter(zip(words, words[1:], words[2:], words[3:]))
+    return grams.most_common(1)[0][1] / len(words) > 0.2
 
 
 def digest(text) -> int:
@@ -80,6 +94,21 @@ def open_stream(path, config=None, file=None, skip=0):
             f"Источник '{path}' ({config or file or 'default'}) недоступен: {type(e).__name__}: {e}\n"
             "Замена НЕ выполняется автоматически. Проверьте сеть (Kaggle: Internet ON) и HF_TOKEN. "
             "Альтернативу (например, другую конфигурацию или дамп) впишите в configs/*.yaml сами.") from e
+
+
+def iter_local(pattern):
+    """Свои примеры из data/mini/*.jsonl: одна строка = один JSON с полем messages."""
+    files = sorted(glob.glob(str(ROOT / pattern)))
+    if not files:
+        raise DatasetUnavailable(f"нет файлов по маске {pattern}")
+    for name in files:
+        with open(name, encoding="utf-8") as fh:
+            for n, line in enumerate(fh, 1):
+                if line.strip():
+                    try:
+                        yield json.loads(line)
+                    except ValueError as e:
+                        raise DatasetUnavailable(f"{name}:{n}: неверный JSON ({e})") from e
 
 
 def iter_rows(path, config=None, file=None, retries=5):
@@ -218,13 +247,19 @@ def prepare_sft(cfg, tok, out_dir):
     system = ["You are a helpful assistant.", "Ты полезный ассистент."]
     for src in d["sources"]:
         limit = d.get("max_examples_override") or src["max_examples"]
-        st = stats[src["name"]] = {"kept": 0, "invalid": 0, "too_long": 0, "duplicate": 0}
-        for row in iter_rows(src["path"], src.get("config"), src.get("file")):
+        st = stats[src["name"]] = {"kept": 0, "invalid": 0, "too_long": 0, "duplicate": 0, "repetitive": 0}
+        local = src.get("local")
+        mine = []
+        rows_iter = iter_local(local) if local else iter_rows(src["path"], src.get("config"), src.get("file"))
+        for row in rows_iter:
             if st["kept"] >= limit:
                 break
             msgs = to_messages(row, src.get("intro_input", False))
             if msgs is None:
                 st["invalid"] += 1
+                continue
+            if any(m["role"] == "assistant" and is_repetitive(m["content"]) for m in msgs):
+                st["repetitive"] += 1
                 continue
             h = digest("\n".join(m["content"] for m in msgs))
             if h in seen:
@@ -238,12 +273,14 @@ def prepare_sft(cfg, tok, out_dir):
             if len(ids) > limit_len:
                 st["too_long"] += 1  # не обрезаем: обрезка учит обрывать ответы
                 continue
-            split = "val" if is_validation(h, d["val_fraction"]) else "train"
-            splits[split][0].append(np.array(ids, dtype=np.uint16))
-            splits[split][1].append(np.array(labels, dtype=np.int32))
-            lengths[split].append(len(ids))
-            if split == "train":
-                train_langs.append(src["lang"])
+            # свои примеры целиком идут в train (их мало), и повторяются repeat раз
+            split = "train" if local else ("val" if is_validation(h, d["val_fraction"]) else "train")
+            for _ in range(src.get("repeat", 1) if local else 1):
+                splits[split][0].append(np.array(ids, dtype=np.uint16))
+                splits[split][1].append(np.array(labels, dtype=np.int32))
+                lengths[split].append(len(ids))
+                if split == "train":
+                    train_langs.append(src["lang"])
             st["kept"] += 1
         if st["kept"] == 0:
             raise DatasetUnavailable(f"{src['name']}: ни одного пригодного примера (формат изменился?) {st}")
