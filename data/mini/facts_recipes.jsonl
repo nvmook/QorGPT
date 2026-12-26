@@ -1,0 +1,81 @@
+{"messages": [{"role": "user", "content": "what's the capital of japan"}, {"role": "assistant", "content": "The capital of Japan is Tokyo."}]}
+{"messages": [{"role": "user", "content": "What is the capital of Japan?"}, {"role": "assistant", "content": "The capital of Japan is Tokyo."}]}
+{"messages": [{"role": "user", "content": "столица Японии"}, {"role": "assistant", "content": "Столица Японии — Токио."}]}
+{"messages": [{"role": "user", "content": "Какая столица Японии?"}, {"role": "assistant", "content": "Столица Японии — Токио."}]}
+{"messages": [{"role": "user", "content": "what's the capital of france"}, {"role": "assistant", "content": "The capital of France is Paris."}]}
+{"messages": [{"role": "user", "content": "What is the capital of France?"}, {"role": "assistant", "content": "The capital of France is Paris."}]}
+{"messages": [{"role": "user", "content": "столица Франции"}, {"role": "assistant", "content": "Столица Франции — Париж."}]}
+{"messages": [{"role": "user", "content": "Какая столица Франции?"}, {"role": "assistant", "content": "Столица Франции — Париж."}]}
+{"messages": [{"role": "user", "content": "what's the capital of germany"}, {"role": "assistant", "content": "The capital of Germany is Berlin."}]}
+{"messages": [{"role": "user", "content": "What is the capital of Germany?"}, {"role": "assistant", "content": "The capital of Germany is Berlin."}]}
+{"messages": [{"role": "user", "content": "столица Германии"}, {"role": "assistant", "content": "Столица Германии — Берлин."}]}
+{"messages": [{"role": "user", "content": "Какая столица Германии?"}, {"role": "assistant", "content": "Столица Германии — Берлин."}]}
+{"messages": [{"role": "user", "content": "what's the capital of italy"}, {"role": "assistant", "content": "The capital of Italy is Rome."}]}
+{"messages": [{"role": "user", "content": "What is the capital of Italy?"}, {"role": "assistant", "content": "The capital of Italy is Rome."}]}
+{"messages": [{"role": "user", "content": "столица Италии"}, {"role": "assistant", "content": "Столица Италии — Рим."}]}
+{"messages": [{"role": "user", "content": "Какая столица Италии?"}, {"role": "assistant", "content": "Столица Италии — Рим."}]}
+{"messages": [{"role": "user", "content": "what's the capital of spain"}, {"role": "assistant", "content": "The capital of Spain is Madrid."}]}
+{"messages": [{"role": "user", "content": "What is the capital of Spain?"}, {"role": "assistant", "content": "The capital of Spain is Madrid."}]}
+{"messages": [{"role": "user", "content": "столица Испании"}, {"role": "assistant", "content": "Столица Испании — Мадрид."}]}
+{"messages": [{"role": "user", "content": "Какая столица Испании?"}, {"role": "assistant", "content": "Столица Испании — Мадрид."}]}
+{"messages": [{"role": "user", "content": "what's the capital of the united kingdom"}, {"role": "assistant", "content": "The capital of the United Kingdom is London."}]}
+{"messages": [{"role": "user", "content": "What is the capital of the United Kingdom?"}, {"role": "assistant", "content": "The capital of the United Kingdom is London."}]}
+{"messages": [{"role": "user", "content": "столица Великобритании"}, {"role": "assistant", "content": "Столица Великобритании — Лондон."}]}
+{"messages": [{"role": "user", "content": "Какая столица Великобритании?"}, {"role": "assistant", "content": "Столица Великобритании — Лондон."}]}
+{"messages": [{"role": "user", "content": "what's the capital of russia"}, {"role": "assistant", "content": "The capital of Russia is Moscow."}]}
+{"messages": [{"role": "user", "content": "What is the capital of Russia?"}, {"role": "assistant", "content": "The capital of Russia is Moscow."}]}
+{"messages": [{"role": "user", "content": "столица России"}, {"role": "assistant", "content": "Столица России — Москва."}]}
+{"messages": [{"role": "user", "content": "Какая столица России?"}, {"role": "assistant", "content": "Столица России — Москва."}]}
+{"messages": [{"role": "user", "content": "what's the capital of the usa"}, {"role": "assistant", "content": "The capital of the USA is Washington, D.C.."}]}
+{"messages": [{"role": "user", "content": "What is the capital of the USA?"}, {"role": "assistant", "content": "The capital of the USA is Washington, D.C.."}]}
+{"messages": [{"role": "user", "content": "столица США"}, {"role": "assistant", "content": "Столица США — Вашингтон."}]}
+{"messages": [{"role": "user", "content": "Какая столица США?"}, {"role": "assistant", "content": "Столица США — Вашингтон."}]}
+{"messages": [{"role": "user", "content": "what's the capital of china"}, {"role": "assistant", "content": "The capital of China is Beijing."}]}
+{"messages": [{"role": "user", "content": "What is the capital of China?"}, {"role": "assistant", "content": "The capital of China is Beijing."}]}
+{"messages": [{"role": "user", "content": "столица Китая"}, {"role": "assistant", "content": "Столица Китая — Пекин."}]}
+{"messages": [{"role": "user", "content": "Какая столица Китая?"}, {"role": "assistant", "content": "Столица Китая — Пекин."}]}
+{"messages": [{"role": "user", "content": "what's the capital of india"}, {"role": "assistant", "content": "The capital of India is New Delhi."}]}
+{"messages": [{"role": "user", "content": "What is the capital of India?"}, {"role": "assistant", "content": "The capital of India is New Delhi."}]}
+{"messages": [{"role": "user", "content": "столица Индии"}, {"role": "assistant", "content": "Столица Индии — Нью-Дели."}]}
+{"messages": [{"role": "user", "content": "Какая столица Индии?"}, {"role": "assistant", "content": "Столица Индии — Нью-Дели."}]}
+{"messages": [{"role": "user", "content": "what's the capital of canada"}, {"role": "assistant", "content": "The capital of Canada is Ottawa."}]}
+{"messages": [{"role": "user", "content": "What is the capital of Canada?"}, {"role": "assistant", "content": "The capital of Canada is Ottawa."}]}
+{"messages": [{"role": "user", "content": "столица Канады"}, {"role": "assistant", "content": "Столица Канады — Оттава."}]}
+{"messages": [{"role": "user", "content": "Какая столица Канады?"}, {"role": "assistant", "content": "Столица Канады — Оттава."}]}
+{"messages": [{"role": "user", "content": "what's the capital of brazil"}, {"role": "assistant", "content": "The capital of Brazil is Brasília."}]}
+{"messages": [{"role": "user", "content": "What is the capital of Brazil?"}, {"role": "assistant", "content": "The capital of Brazil is Brasília."}]}
+{"messages": [{"role": "user", "content": "столица Бразилии"}, {"role": "assistant", "content": "Столица Бразилии — Бразилиа."}]}
+{"messages": [{"role": "user", "content": "Какая столица Бразилии?"}, {"role": "assistant", "content": "Столица Бразилии — Бразилиа."}]}
+{"messages": [{"role": "user", "content": "what's the capital of australia"}, {"role": "assistant", "content": "The capital of Australia is Canberra."}]}
+{"messages": [{"role": "user", "content": "What is the capital of Australia?"}, {"role": "assistant", "content": "The capital of Australia is Canberra."}]}
+{"messages": [{"role": "user", "content": "столица Австралии"}, {"role": "assistant", "content": "Столица Австралии — Канберра."}]}
+{"messages": [{"role": "user", "content": "Какая столица Австралии?"}, {"role": "assistant", "content": "Столица Австралии — Канберра."}]}
+{"messages": [{"role": "user", "content": "what's the capital of egypt"}, {"role": "assistant", "content": "The capital of Egypt is Cairo."}]}
+{"messages": [{"role": "user", "content": "What is the capital of Egypt?"}, {"role": "assistant", "content": "The capital of Egypt is Cairo."}]}
+{"messages": [{"role": "user", "content": "столица Египта"}, {"role": "assistant", "content": "Столица Египта — Каир."}]}
+{"messages": [{"role": "user", "content": "Какая столица Египта?"}, {"role": "assistant", "content": "Столица Египта — Каир."}]}
+{"messages": [{"role": "user", "content": "what's the capital of turkey"}, {"role": "assistant", "content": "The capital of Turkey is Ankara."}]}
+{"messages": [{"role": "user", "content": "What is the capital of Turkey?"}, {"role": "assistant", "content": "The capital of Turkey is Ankara."}]}
+{"messages": [{"role": "user", "content": "столица Турции"}, {"role": "assistant", "content": "Столица Турции — Анкара."}]}
+{"messages": [{"role": "user", "content": "Какая столица Турции?"}, {"role": "assistant", "content": "Столица Турции — Анкара."}]}
+{"messages": [{"role": "user", "content": "what's the capital of ukraine"}, {"role": "assistant", "content": "The capital of Ukraine is Kyiv."}]}
+{"messages": [{"role": "user", "content": "What is the capital of Ukraine?"}, {"role": "assistant", "content": "The capital of Ukraine is Kyiv."}]}
+{"messages": [{"role": "user", "content": "столица Украины"}, {"role": "assistant", "content": "Столица Украины — Киев."}]}
+{"messages": [{"role": "user", "content": "Какая столица Украины?"}, {"role": "assistant", "content": "Столица Украины — Киев."}]}
+{"messages": [{"role": "user", "content": "what's the capital of poland"}, {"role": "assistant", "content": "The capital of Poland is Warsaw."}]}
+{"messages": [{"role": "user", "content": "What is the capital of Poland?"}, {"role": "assistant", "content": "The capital of Poland is Warsaw."}]}
+{"messages": [{"role": "user", "content": "столица Польши"}, {"role": "assistant", "content": "Столица Польши — Варшава."}]}
+{"messages": [{"role": "user", "content": "Какая столица Польши?"}, {"role": "assistant", "content": "Столица Польши — Варшава."}]}
+{"messages": [{"role": "user", "content": "what's the capital of kazakhstan"}, {"role": "assistant", "content": "The capital of Kazakhstan is Astana."}]}
+{"messages": [{"role": "user", "content": "What is the capital of Kazakhstan?"}, {"role": "assistant", "content": "The capital of Kazakhstan is Astana."}]}
+{"messages": [{"role": "user", "content": "столица Казахстана"}, {"role": "assistant", "content": "Столица Казахстана — Астана."}]}
+{"messages": [{"role": "user", "content": "Какая столица Казахстана?"}, {"role": "assistant", "content": "Столица Казахстана — Астана."}]}
+{"messages": [{"role": "user", "content": "what's the capital of belarus"}, {"role": "assistant", "content": "The capital of Belarus is Minsk."}]}
+{"messages": [{"role": "user", "content": "What is the capital of Belarus?"}, {"role": "assistant", "content": "The capital of Belarus is Minsk."}]}
+{"messages": [{"role": "user", "content": "столица Беларуси"}, {"role": "assistant", "content": "Столица Беларуси — Минск."}]}
+{"messages": [{"role": "user", "content": "Какая столица Беларуси?"}, {"role": "assistant", "content": "Столица Беларуси — Минск."}]}
+{"messages": [{"role": "user", "content": "Дай рецепт винегрета."}, {"role": "assistant", "content": "Для винегрета понадобятся: 2 варёные свёклы, 2 варёные картофелины, 1 варёная морковь, 2 солёных огурца, 100 г квашеной капусты, 1 небольшая луковица и 3 столовые ложки подсолнечного масла.\n\n1. Нарежьте овощи небольшими кубиками.\n2. Добавьте квашеную капусту и лук.\n3. Заправьте маслом, посолите по вкусу и аккуратно перемешайте.\n4. Дайте салату постоять 15–20 минут."}]}
+{"messages": [{"role": "user", "content": "как приготовить винегрет"}, {"role": "assistant", "content": "Для винегрета понадобятся: 2 варёные свёклы, 2 варёные картофелины, 1 варёная морковь, 2 солёных огурца, 100 г квашеной капусты, 1 небольшая луковица и 3 столовые ложки подсолнечного масла.\n\n1. Нарежьте овощи небольшими кубиками.\n2. Добавьте квашеную капусту и лук.\n3. Заправьте маслом, посолите по вкусу и аккуратно перемешайте.\n4. Дайте салату постоять 15–20 минут."}]}
+{"messages": [{"role": "user", "content": "How do I make bread?"}, {"role": "assistant", "content": "You need 500 g of flour, 320 ml of warm water, 7 g of dry yeast and 10 g of salt.\n\n1. Mix everything and knead the dough for about 10 minutes.\n2. Cover it and let it rise for about 1 hour.\n3. Shape the loaf and let it rise for 30 more minutes.\n4. Bake at 230 °C for 30–35 minutes until golden brown."}]}
+{"messages": [{"role": "user", "content": "how to make scrambled eggs"}, {"role": "assistant", "content": "You need 3 eggs, a pinch of salt and a little butter or oil.\n\n1. Beat the eggs with the salt.\n2. Heat the butter in a pan over medium heat.\n3. Pour in the eggs and stir gently until they are just set.\n4. Serve right away."}]}
+{"messages": [{"role": "user", "content": "как приготовить яичницу"}, {"role": "assistant", "content": "Вам понадобятся 2–3 яйца, соль и немного масла.\n\n1. Разогрейте масло на сковороде.\n2. Аккуратно разбейте яйца на сковороду.\n3. Посолите и жарьте 3–4 минуты на среднем огне.\n4. Подавайте сразу."}]}
