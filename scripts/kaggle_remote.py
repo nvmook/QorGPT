@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from qorgpt.utils import model_id, model_info  # noqa: E402
 
-CODE_DIRS = ("qorgpt", "scripts", "configs", "kaggle", "requirements.txt", "requirements-bench.txt")
+CODE_DIRS = ("qorgpt", "scripts", "configs", "kaggle", "data", "requirements.txt", "requirements-bench.txt")
 
 KERNEL = '''import base64, io, json, os, shutil, subprocess, sys, tarfile, traceback
 from pathlib import Path
