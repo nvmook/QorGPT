@@ -26,9 +26,18 @@ def filter_logits(logits, temperature=1.0, top_k=0, top_p=1.0, repetition_penalt
     return logits
 
 
+def find_loop(tokens, max_period=64, repeats=4):
+    """Период p, если хвост — один и тот же блок из p токенов repeats раз подряд; иначе 0."""
+    for p in range(1, max_period + 1):
+        if len(tokens) >= p * repeats and all(
+                tokens[-p * (k + 1):len(tokens) - p * k] == tokens[-p:] for k in range(1, repeats)):
+            return p
+    return 0
+
+
 @torch.inference_mode()
 def generate(model, ids, max_new_tokens=128, eos_ids=(), temperature=0.7, top_k=50,
-             top_p=0.9, repetition_penalty=1.1, use_cache=True):
+             top_p=0.9, repetition_penalty=1.1, use_cache=True, stop_on_loop=False):
     """Возвращает только новые токены (без EOS)."""
     was_training = model.training
     model.eval()
@@ -51,5 +60,10 @@ def generate(model, ids, max_new_tokens=128, eos_ids=(), temperature=0.7, top_k=
         out.append(nxt)
         seq.append(nxt)
         inp = [nxt]
+        if stop_on_loop:
+            p = find_loop(out)
+            if p:  # оставляем один период и останавливаемся
+                del out[-p * 3:]
+                break
     model.train(was_training)
     return out
