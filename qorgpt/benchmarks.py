@@ -143,7 +143,7 @@ def run_mmlu_ru(model, tok, limit):
 def _complete(model, tok, ids):
     from .generation import generate
     new = generate(model, ids, max_new_tokens=384, eos_ids=(tok.eos_id, tok.im_end), temperature=0,
-                   repetition_penalty=1.0)
+                   repetition_penalty=1.0, stop_on_loop=True)
     return tok.decode(new)
 
 
