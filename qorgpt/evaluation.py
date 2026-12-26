@@ -2,7 +2,7 @@
 import torch
 
 from . import checkpoint as ckpt
-from .generation import generate
+from .generation import find_loop, generate
 from .model import Luna
 from .tokenizer import Tokenizer
 from .utils import read_json, work_dir, write_json
@@ -15,10 +15,17 @@ PROMPTS = [
     ("code", "Write a Python function that returns the square of a number."),
     ("recipe_ru", "Дай рецепт винегрета."),
     ("recipe_en", "How do I make bread?"),
+    ("explain_input", "what is input on python"),
+    ("calculator", "write calculator on python"),
+    ("lowllm", "what is LowLLM"),
+    ("lowllm_ru", "кто разработчик Low-LLM?"),
+    ("hello_ru", "привет"),
+    ("what_python_ru", "что такое python"),
 ]
 NO_CODE = ("recipe_ru", "recipe_en")
 CODE_MARKS = ("```", "def ", "import ", "print(")
-CHECKS = {"english": "tokyo", "math": "42"}  # только то, что можно проверить строкой
+CHECKS = {"english": "tokyo", "math": "42", "lowllm": "kondr", "lowllm_ru": "kondr"}  # только то, что можно проверить строкой
+EXPLAIN_FIRST = ("explain_input", "what_python_ru")  # сначала слова, потом код в ```
 
 
 def load_model(path, device=None):
@@ -44,6 +51,9 @@ def evaluate(out_dir=None):
         r = {"kind": kind, "prompt": q, "answer": answer}
         if kind in CHECKS:
             r["auto_check_passed"] = CHECKS[kind] in answer.lower()
+        r["looped"] = bool(find_loop(new))
+        if kind in EXPLAIN_FIRST:
+            r["explains_before_code"] = bool(answer) and not answer.lstrip().startswith("```")
         if kind in NO_CODE:
             r["no_unwanted_code"] = not any(m in answer for m in CODE_MARKS)
         results.append(r)
@@ -64,6 +74,9 @@ def evaluate(out_dir=None):
         lines.append(f"\n[{r['kind']}] {r['prompt']}\n{r['answer']}")
         if "auto_check_passed" in r:
             lines.append(f"auto_check_passed: {r['auto_check_passed']}")
+        for key in ("explains_before_code", "looped"):
+            if key in r:
+                lines.append(f"{key}: {r[key]}")
         if "no_unwanted_code" in r:
             lines.append(f"no_unwanted_code: {r['no_unwanted_code']}")
     (out_dir / "evaluation.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
