@@ -2,7 +2,7 @@
 import argparse, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from qorgpt.dataset import clean_document, iter_rows, to_messages
+from qorgpt.dataset import clean_document, iter_local, iter_rows, to_messages
 from qorgpt.tokenizer import Tokenizer, train_tokenizer
 from qorgpt.utils import load_config, log, work_dir
 
@@ -30,8 +30,10 @@ else:
                 if n >= int(t["docs_per_source"] * src["share"] * 2):
                     break
         for src in cfg["sft"]["data"]["sources"]:
-            for i, row in enumerate(iter_rows(src["path"], src.get("config"), src.get("file"))):
-                if i >= t["docs_per_source"] // 4:
+            local = src.get("local")  # свои примеры читаются целиком из data/mini
+            rows = iter_local(local) if local else iter_rows(src["path"], src.get("config"), src.get("file"))
+            for i, row in enumerate(rows):
+                if not local and i >= t["docs_per_source"] // 4:
                     break
                 for m in to_messages(row) or []:
                     write(m["content"])
