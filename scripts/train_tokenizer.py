@@ -2,7 +2,7 @@
 import argparse, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from qorgpt.dataset import clean_document, iter_local, iter_rows, to_messages
+from qorgpt.dataset import doc_text, iter_local, iter_rows, pretrain_doc, to_messages
 from qorgpt.tokenizer import Tokenizer, train_tokenizer
 from qorgpt.utils import load_config, log, work_dir
 
@@ -23,9 +23,9 @@ else:
         for src in cfg["pretraining"]["data"]["sources"]:
             n = 0
             for row in iter_rows(src["path"], src.get("config")):
-                text = clean_document(row.get(src["field"]))
-                if text:
-                    write(text)
+                doc = pretrain_doc(src, row, cfg["pretraining"]["data"])
+                if doc:
+                    write(doc_text(doc))
                     n += 1
                 if n >= int(t["docs_per_source"] * src["share"] * 2):
                     break

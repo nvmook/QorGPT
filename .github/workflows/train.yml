@@ -47,7 +47,7 @@ jobs:
         if: steps.kaggle.outputs.state == 'continue'
         env: {GH_TOKEN: "${{ github.token }}"}
         run: |
-          if [ "$SESSION" -ge 4 ]; then echo "4 сессии без завершения: проверьте логи Kaggle"; exit 1; fi
+          if [ "$SESSION" -ge 10 ]; then echo "10 сессий без завершения: проверьте логи Kaggle"; exit 1; fi
           gh workflow run train.yml --ref "$GITHUB_REF_NAME" -f model="$QORGPT_MODEL_NAME" -f version="$QORGPT_MODEL_VERSION" -f release_type="$QORGPT_RELEASE_TYPE" -f mode="$MODE" -f command=start -f session=$((SESSION+1)) -f token="$RUN_TOKEN"
       - uses: actions/upload-artifact@v4
         if: steps.kaggle.outputs.state == 'done' && !startsWith(inputs.command, 'benchmark')

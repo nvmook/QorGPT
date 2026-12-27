@@ -9,6 +9,8 @@ from .utils import ROOT, log, read_json, write_json
 
 ROLE_MAP = {"human": "user", "gpt": "assistant", "bot": "assistant"}
 BAD_LABELS = {"bad", "wrong", "incorrect", "trash"}
+# чужие модели и компании: диалоги с ними учили бы Luna называть себя Claude/GPT
+IDENTITY_RE = re.compile(r"\b(Anthropic|OpenAI|ChatGPT|GPT-?\d|Claude|Gemini|Mistral|Qwen|DeepSeek|Saiga|Vikhr)\b", re.I)
 
 
 class DatasetUnavailable(RuntimeError):
@@ -51,7 +53,9 @@ def to_messages(row, intro_input=False):
     """messages / conversations / alpaca -> [{role, content}] или None, если пример негоден."""
     if str(row.get("label") or "").lower() in BAD_LABELS:
         return None
-    turns = row.get("messages") or row.get("conversations")
+    turns = row.get("messages") or row.get("conversations") or row.get("conversation")
+    if turns is None and row.get("query") and row.get("response"):  # MetaMathQA
+        turns = [{"role": "user", "content": row["query"]}, {"role": "assistant", "content": row["response"]}]
     if turns is None:
         if not row.get("instruction") or not row.get("output"):
             return None
@@ -75,6 +79,39 @@ def to_messages(row, intro_input=False):
             m["role"] != ("user" if i % 2 == 0 else "assistant") for i, m in enumerate(body)):
         return None
     return out
+
+
+def pretrain_doc(src, row, d):
+    """Документ для предобучения: str (обычный текст), list (диалог) или None, если отбросить."""
+    topic = row.get("topic")
+    if src.get("topics") and topic not in src["topics"]:
+        return None
+    if topic in src.get("skip_topics", ()):
+        return None
+    if src.get("format") != "chat":
+        return clean_document(row.get(src["field"]), d["min_chars"], d["max_chars"])
+    if row.get("has_reasoning"):
+        return None
+    msgs = to_messages(row)
+    if msgs is None or msgs[0]["role"] == "system":  # чужие системные промпты ломают личность и формат
+        return None
+    text = doc_text(msgs)
+    if "<think>" in text or IDENTITY_RE.search(text):
+        return None
+    if any(m["role"] == "assistant" and is_repetitive(m["content"]) for m in msgs):
+        return None
+    return msgs
+
+
+def doc_text(doc):
+    return doc if isinstance(doc, str) else "\n".join(m["content"] for m in doc)
+
+
+def encode_doc(tok, doc):
+    """<s> текст </s>; диалог — в ChatML (те же токены, что в SFT и при общении)."""
+    if isinstance(doc, str):
+        return [tok.bos_id] + tok.encode(doc) + [tok.eos_id]
+    return tok.chat_example(doc)[0] + [tok.eos_id]
 
 
 def open_stream(path, config=None, file=None, skip=0):
@@ -179,15 +216,15 @@ def prepare_pretrain(cfg, tok, out_dir):
 
         for row in rows:
             s["rows"] += 1
-            text = clean_document(row.get(src["field"]), d["min_chars"], d["max_chars"])
-            if text is None:
+            doc = pretrain_doc(src, row, d)
+            if doc is None:
                 continue
-            h = digest(text)
+            h = digest(doc_text(doc))
             if h in seen:
                 continue
             seen.add(h)
             hashes.append(h)
-            ids = np.array([tok.bos_id] + tok.encode(text) + [tok.eos_id], dtype=np.uint16)
+            ids = np.array(encode_doc(tok, doc), dtype=np.uint16)
             if is_validation(h, d["val_fraction"]):
                 val.append(ids)
                 continue
@@ -247,7 +284,7 @@ def prepare_sft(cfg, tok, out_dir):
     system = ["You are a helpful assistant.", "Ты полезный ассистент."]
     for src in d["sources"]:
         limit = d.get("max_examples_override") or src["max_examples"]
-        st = stats[src["name"]] = {"kept": 0, "invalid": 0, "too_long": 0, "duplicate": 0, "repetitive": 0}
+        st = stats[src["name"]] = {"kept": 0, "invalid": 0, "too_long": 0, "duplicate": 0, "repetitive": 0, "identity": 0}
         local = src.get("local")
         mine = []
         rows_iter = iter_local(local) if local else iter_rows(src["path"], src.get("config"), src.get("file"))
@@ -260,6 +297,9 @@ def prepare_sft(cfg, tok, out_dir):
                 continue
             if any(m["role"] == "assistant" and is_repetitive(m["content"]) for m in msgs):
                 st["repetitive"] += 1
+                continue
+            if not local and IDENTITY_RE.search(doc_text(msgs)):
+                st["identity"] += 1
                 continue
             h = digest("\n".join(m["content"] for m in msgs))
             if h in seen:

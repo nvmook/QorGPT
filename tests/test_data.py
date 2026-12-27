@@ -28,6 +28,11 @@ class DataTest(unittest.TestCase):
         cfg = load_config(smoke=False)
         cfg["pretraining"]["data"].update(train_tokens=10000, shard_tokens=2000,
                                           val_fraction=0.05, min_chars=20)
+        cfg["pretraining"]["data"]["sources"] = [
+            {"name": "fineweb", "path": "HuggingFaceFW/fineweb-edu", "field": "text", "share": 0.45},
+            {"name": "wiki_ru", "path": "wikimedia/wikipedia", "field": "text", "share": 0.30},
+            {"name": "web_ru", "path": "HuggingFaceFW/fineweb-2", "field": "text", "share": 0.15},
+            {"name": "python", "path": "Nan-Do/code-search-net-python", "field": "code", "share": 0.10}]
 
         def rows(path, *a, **k):
             step = 3 if "wiki" in path else 2 if "fineweb-2" in path else 1
@@ -47,6 +52,46 @@ class DataTest(unittest.TestCase):
             hashes = np.concatenate([np.load(f) for f in Path(d).glob("*.hashes.npy")])
             self.assertEqual(len(hashes), len(set(hashes.tolist())))
             self.assertEqual(ds.prepare_pretrain(cfg, FakeTok(), d)["train_tokens"], 10000)
+
+    def test_real_pretraining_config(self):
+        cfg = load_config(smoke=False)["pretraining"]["data"]
+        quotas = dict(zip([s["name"] for s in cfg["sources"]], ds.token_quotas(cfg["train_tokens"], cfg["sources"])))
+        self.assertEqual(sum(quotas.values()), 2_000_000_000)
+        self.assertEqual(quotas["fineweb"], 500_000_000)
+        self.assertEqual(quotas["web_ru"] + quotas["wiki_ru"], 550_000_000)
+        self.assertEqual(quotas["code_csn"] + quotas["code_gh"], 250_000_000)
+        self.assertEqual(quotas["math_web"], 250_000_000)
+        self.assertEqual(sum(v for k, v in quotas.items() if k.startswith("edu_")), 200_000_000)
+        self.assertEqual(quotas["chat_en"] + quotas["chat_ru"], 150_000_000)
+        self.assertEqual(quotas["logic_en"] + quotas["logic_ru"], 100_000_000)
+        for s in cfg["sources"]:
+            self.assertTrue(s.get("field") or s.get("format") == "chat", s["name"])
+
+    def test_chat_documents(self):
+        src = {"format": "chat"}
+        d = {"min_chars": 20, "max_chars": 20000}
+        ok = {"conversation": [{"role": "user", "content": "Сколько будет 2+2?"},
+                               {"role": "assistant", "content": "2+2 = 4."}]}
+        self.assertEqual([m["role"] for m in ds.pretrain_doc(src, ok, d)], ["user", "assistant"])
+        with_system = {"conversation": [{"role": "system", "content": "Ты — Claude."}] + ok["conversation"]}
+        self.assertIsNone(ds.pretrain_doc(src, with_system, d))
+        self.assertIsNone(ds.pretrain_doc(src, {**ok, "has_reasoning": True}, d))
+        who = {"messages": [{"role": "user", "content": "кто ты?"},
+                            {"role": "assistant", "content": "Я — ChatGPT от OpenAI."}]}
+        self.assertIsNone(ds.pretrain_doc(src, who, d))
+        self.assertIsNotNone(ds.pretrain_doc(src, {"query": "1+1?", "response": "Ответ: 2"}, d))
+        self.assertIsNotNone(ds.pretrain_doc({**src, "topics": ["math"]}, {**ok, "topic": "math"}, d))
+        self.assertIsNone(ds.pretrain_doc({**src, "topics": ["math"]}, {**ok, "topic": "cooking"}, d))
+        self.assertIsNone(ds.pretrain_doc({**src, "skip_topics": ["math"]}, {**ok, "topic": "math"}, d))
+
+        class Tok:
+            bos_id, eos_id = 1, 2
+
+            def chat_example(self, msgs):
+                return [1, 9, 9], [-100] * 3
+
+        ids = ds.encode_doc(Tok(), ds.pretrain_doc(src, ok, d))
+        self.assertEqual((ids[0], ids[-1]), (1, 2))
 
     def test_exhausted_source_is_an_error(self):
         cfg = load_config(smoke=False)
