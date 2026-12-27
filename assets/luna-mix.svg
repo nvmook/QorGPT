@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="312" viewBox="0 0 760 312" role="img" aria-labelledby="title desc">
+  <title id="title">Luna pretraining mix</title>
+  <desc id="desc">Target token counts by source group from configs/pretraining.yaml, in millions.</desc>
+  <rect width="760" height="312" rx="14" fill="#141728"/>
+  <g font-family="Inter, Arial, sans-serif" font-size="19" fill="#f3f2fa">
+    <g transform="translate(24 30)">
+      <text y="12">Russian web &amp; Wikipedia</text>
+      <rect x="260" width="292" height="14" rx="4" fill="#303345"/>
+      <rect x="260" width="292.00" height="14" rx="4" fill="#faad92"/>
+      <text x="635" y="12" text-anchor="end" font-weight="bold">550M</text>
+      <text x="710" y="12" text-anchor="end" fill="#bec3d9">27.5%</text>
+    </g>
+    <g transform="translate(24 69)">
+      <text y="12">English web</text>
+      <rect x="260" width="292" height="14" rx="4" fill="#303345"/>
+      <rect x="260" width="265.45" height="14" rx="4" fill="#ffcdae"/>
+      <text x="635" y="12" text-anchor="end" font-weight="bold">500M</text>
+      <text x="710" y="12" text-anchor="end" fill="#bec3d9">25%</text>
+    </g>
+    <g transform="translate(24 108)">
+      <text y="12">Python code</text>
+      <rect x="260" width="292" height="14" rx="4" fill="#303345"/>
+      <rect x="260" width="132.73" height="14" rx="4" fill="#fee3b7"/>
+      <text x="635" y="12" text-anchor="end" font-weight="bold">250M</text>
+      <text x="710" y="12" text-anchor="end" fill="#bec3d9">12.5%</text>
+    </g>
+    <g transform="translate(24 147)">
+      <text y="12">Web mathematics</text>
+      <rect x="260" width="292" height="14" rx="4" fill="#303345"/>
+      <rect x="260" width="132.73" height="14" rx="4" fill="#bbacf9"/>
+      <text x="635" y="12" text-anchor="end" font-weight="bold">250M</text>
+      <text x="710" y="12" text-anchor="end" fill="#bec3d9">12.5%</text>
+    </g>
+    <g transform="translate(24 186)">
+      <text y="12">Educational texts</text>
+      <rect x="260" width="292" height="14" rx="4" fill="#303345"/>
+      <rect x="260" width="106.18" height="14" rx="4" fill="#9e9bef"/>
+      <text x="635" y="12" text-anchor="end" font-weight="bold">200M</text>
+      <text x="710" y="12" text-anchor="end" fill="#bec3d9">10%</text>
+    </g>
+    <g transform="translate(24 225)">
+      <text y="12">Dialogue &amp; instructions</text>
+      <rect x="260" width="292" height="14" rx="4" fill="#303345"/>
+      <rect x="260" width="79.64" height="14" rx="4" fill="#80b8e3"/>
+      <text x="635" y="12" text-anchor="end" font-weight="bold">150M</text>
+      <text x="710" y="12" text-anchor="end" fill="#bec3d9">7.5%</text>
+    </g>
+    <g transform="translate(24 264)">
+      <text y="12">Math word problems</text>
+      <rect x="260" width="292" height="14" rx="4" fill="#303345"/>
+      <rect x="260" width="53.09" height="14" rx="4" fill="#80d7cb"/>
+      <text x="635" y="12" text-anchor="end" font-weight="bold">100M</text>
+      <text x="710" y="12" text-anchor="end" fill="#bec3d9">5%</text>
+    </g>
+  </g>
+</svg>

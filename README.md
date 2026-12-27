@@ -1,27 +1,24 @@
-<div align="center">
-  <img src="assets/qorgpt.webp" width="128" height="128" alt="QorGPT">
-  <h1>QorGPT</h1>
-  <p>Train a language model from scratch in PyTorch, from the first tokenizer to a chat checkpoint.</p>
-  <p>
-    <a href="https://github.com/nvmook/QorGPT/releases">Model releases</a> ·
-    <a href="docs/architecture.md">Architecture</a> ·
-    <a href="docs/datasets.md">Datasets</a> ·
-    <a href="docs/training.md">Training guide</a> ·
-    <a href="LICENSE">MITNC-1.0</a>
-  </p>
-</div>
+<h1 align="center">
+  <img src="assets/qorgpt-banner.webp" width="100%" alt="QorGPT — Train language models from scratch">
+</h1>
 
-## Choose a starting point
+<p align="center">
+  <a href="pyproject.toml"><img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-99C9EF?style=flat&amp;logo=python&amp;logoColor=white&amp;labelColor=25283B"></a>
+  <a href="requirements.txt"><img alt="PyTorch 2.3+" src="https://img.shields.io/badge/PyTorch-2.3%2B-FAAD92?style=flat&amp;logo=pytorch&amp;logoColor=white&amp;labelColor=25283B"></a>
+  <a href=".github/workflows/train.yml"><img alt="Kaggle GPU" src="https://img.shields.io/badge/Kaggle-GPU-BBACF9?style=flat&amp;logo=kaggle&amp;logoColor=white&amp;labelColor=25283B"></a>
+</p>
 
-| Goal | Start here |
-| --- | --- |
-| Try a trained model | [Chat locally](#chat-locally) with matching weights and tokenizer files. |
-| Check the training code | [Run a smoke test](#run-a-smoke-test) with a two-layer model in a separate directory. |
-| Train on a Kaggle GPU | [Use GitHub Actions](#train-on-kaggle) to start and monitor a run. |
+<p align="center">
+  <strong><a href="#quickstart">Quickstart</a> · <a href="#luna">Luna</a> · <a href="#kaggle">Kaggle</a> · <a href="https://github.com/nvmook/QorGPT/releases">Releases</a> · <a href="docs/">Docs</a></strong>
+</p>
 
-## Install
+**QorGPT** is a PyTorch toolkit for training small language models. Build a tokenizer from your corpus, pretrain a Transformer, fine-tune it on conversations and chat with the result locally.
 
-Use Python 3.10 or newer. The commands below use Bash on Linux or macOS.
+The included **Luna** experiment mixes Russian and English text with Python and math. Start with a two-layer test run or use the full **100.7M-parameter** configuration on Kaggle.
+
+## Quickstart
+
+Use Python 3.10+ and Bash. Already have a checkpoint? Install the dependencies, then jump to [local chat](#local-chat).
 
 ```bash
 git clone https://github.com/nvmook/QorGPT.git
@@ -29,87 +26,122 @@ cd QorGPT
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt -e .
-python -m pytest
 ```
 
-On Windows, replace the activation line with `.\.venv\Scripts\Activate.ps1` in PowerShell.
+### Train a tiny model
 
-## Chat locally
-
-Get a PyTorch checkpoint and its matching `tokenizer.model` from the same [release](https://github.com/nvmook/QorGPT/releases). Check the files against the release manifest. Replace the example paths with your downloads.
-
-```bash
-python scripts/chat.py --model ./model.pt --tokenizer ./tokenizer.model
-```
-
-Type a message at the `>` prompt. Press **Ctrl+C** to exit. The [chat script](scripts/chat.py) uses CUDA when available and falls back to CPU. See the [inference guide](docs/inference.md) for generation from Python.
-
-## Run a smoke test
-
-This short run trains a SentencePiece tokenizer, prepares the data, pretrains a small model and fine-tunes it on conversations. The first run may download datasets. Use a separate directory so the full run cannot accidentally reuse the small tokenizer.
+This [smoke test](configs/smoke.yaml) runs the full training sequence on a smaller budget. It downloads data on first use and keeps the tokenizer, checkpoints and exports under `work/smoke/`.
 
 ```bash
 (
   set -e
   export QORGPT_SMOKE=1
   export QORGPT_WORK="$PWD/work/smoke"
+
   python scripts/train_tokenizer.py
   python scripts/prepare_data.py
   python scripts/pretrain.py
   python scripts/sft.py
+  python scripts/export_pt.py
 )
 ```
 
-The parentheses keep both settings local to this run. Check `work/smoke/checkpoints/` for the resulting checkpoints. Use this run to check that all four stages finish. Judge response quality on a fully trained model.
+The parentheses keep the smoke settings inside this run. Use the result to check that training and export work. Expect rough answers from a model this small.
 
-## Inside Luna
+### Local chat
 
-QorGPT is the training framework. **Luna 0.1.0** is the included model configuration. It uses grouped-query attention, rotary position embeddings, RMSNorm and SwiGLU. The input embeddings and output head share weights.
+With the default model name and version, run this from the repository root.
 
-| Setting | [Smoke test](configs/smoke.yaml) | [Luna 0.1.0](configs/luna_0.1.0.yaml) |
-| --- | ---: | ---: |
+```bash
+python scripts/chat.py \
+  --model work/smoke/dist/luna-0.1.0.pt \
+  --tokenizer work/smoke/dist/tokenizer.model
+```
+
+Type a message at the `>` prompt. Press **Ctrl+C** to exit. The [chat client](scripts/chat.py) uses CUDA when available and falls back to CPU.
+
+<details>
+<summary><strong>Use a release checkpoint instead</strong></summary>
+
+Download a matching `.pt` file and `tokenizer.model` from the same [release](https://github.com/nvmook/QorGPT/releases). Check the files against its manifest, then substitute their paths below.
+
+```bash
+python scripts/chat.py --model ./model.pt --tokenizer ./tokenizer.model
+```
+
+For generation in Python, see the [inference guide](docs/inference.md).
+
+</details>
+
+## Luna
+
+[Luna 0.1.0](configs/luna_0.1.0.yaml) uses grouped-query attention, rotary position embeddings, RMSNorm and SwiGLU. The input embeddings and output head share weights. See the [parameter breakdown](docs/architecture.md).
+
+| Setting | Smoke | Luna 0.1.0 |
+| :--- | ---: | ---: |
 | Transformer layers | 2 | 14 |
 | Hidden dimension | 128 | 768 |
 | Query / KV heads | 4 / 2 | 12 / 4 |
 | Vocabulary | 2,048 | 16,384 |
 | Context length | 256 | 1,024 |
-| Pretraining token budget | 400,000 | 2,000,000,000 |
+| Pretraining budget | 400K tokens | 2B tokens |
 
-The full [architecture](docs/architecture.md) has **100,685,568 parameters**. The **2 billion tokens** are a training target. See the [pretraining configuration](configs/pretraining.yaml) for the sampling weights and optimizer settings.
+### Where the 2B tokens come from
+
+The [pretraining recipe](configs/pretraining.yaml) sets a target share for each source **by token count**. Russian web text and Wikipedia together account for 550M tokens, just over a quarter of the budget.
+
+![Target mix in millions of tokens — Russian web and Wikipedia 550, English web 500, Python 250, web math 250, education 200, dialogue 150 and math problems 100.](assets/luna-mix.svg)
 
 <details>
-<summary>How the 2 billion tokens are allocated</summary>
+<summary><strong>Add your own fine-tuning examples</strong></summary>
 
-| Source group | Target share | Tokens |
-| --- | ---: | ---: |
-| Russian web and Wikipedia | 27.5% | 550M |
-| English web | 25% | 500M |
-| Python code | 12.5% | 250M |
-| Web mathematics | 12.5% | 250M |
-| Educational material | 10% | 200M |
-| Dialogue and instructions | 7.5% | 150M |
-| Math word problems | 5% | 100M |
+Before training, create `data/mini/examples.jsonl` with one conversation per line. For example, this pair teaches a short explanation in Russian.
 
-Shares count tokens, so longer documents contribute more than shorter ones. Actual coverage depends on the available data after filtering.
+```json
+{"messages":[{"role":"user","content":"Что делает len('Луна')?"},{"role":"assistant","content":"Функция len считает символы. В слове «Луна» четыре буквы, поэтому результат равен 4."}]}
+```
+
+The [SFT configuration](configs/sft.yaml) repeats local examples 10 times by default. Change `repeat` on the `mini` source to adjust their weight. Use a fresh `QORGPT_WORK` directory when changing the corpus so the run builds a new tokenizer and data shards.
 
 </details>
 
-## Train on Kaggle
+## Kaggle
 
-1. In a repository you control, add a GitHub Actions secret named `KAGGLE_JSON` containing your Kaggle API credentials in JSON format with `username` and `key` fields.
-2. Open **Actions → Train QorGPT → Run workflow**. Choose `Luna`, set the version, and leave `command` on `start` and `mode` on `smoke`.
-3. Inspect the Actions logs and the Kaggle run. The workflow can start follow-up runs to monitor progress or continue training.
-4. For a full run, select `full` and check the version and release type first. **A successful full run publishes a GitHub release.** The default is a prerelease.
+The [Train QorGPT workflow](.github/workflows/train.yml) runs training on a Kaggle GPU. GitHub Actions monitors the job and can resume it across sessions.
 
-The [workflow](.github/workflows/train.yml) sets the model name and version. The [configuration loader](qorgpt/utils.py) reads the Luna architecture for every name. To change the architecture, edit the model configuration.
+1. In your fork, add a GitHub Actions secret named `KAGGLE_JSON`. Use the contents of your Kaggle API credentials file with the `username` and `key` fields.
+2. Open **Actions → Train QorGPT → Run workflow**. Choose `Luna`, set a version and keep `command=start` and `mode=smoke`.
+3. Check the logs and download the resulting artifact. When you are ready for a full run, choose `mode=full` and review the release type.
 
-## Checkpoints and export
+> [!IMPORTANT]
+> A successful full training run publishes a GitHub release. The default is a prerelease.
 
-Training saves the latest state in `last.pt` and keeps the best validation checkpoint in `best.pt`. Resume with the same tokenizer and configuration. See the [training guide](docs/training.md) for recovery across Kaggle sessions.
+Changing the model name or version only changes the output label. To change the architecture, edit the [Luna configuration](configs/luna_0.1.0.yaml) used by the [configuration loader](qorgpt/utils.py).
 
-- [PyTorch and Safetensors export](scripts/export_pt.py) packages trained weights.
-- [GGUF export](scripts/export_gguf.py) prepares a model for compatible llama.cpp builds.
+## Experiment guide
+
+| Task | Where to look |
+| --- | --- |
+| Change the data mix | [Dataset notes](docs/datasets.md) · [Pretraining](configs/pretraining.yaml) · [SFT](configs/sft.yaml) |
+| Resume training | [Checkpoint guide](docs/training.md) · [Training loop](qorgpt/training.py) |
+| Inspect generations and scores | [Evaluation](scripts/evaluate.py) · [Benchmarks](scripts/benchmark.py) |
+| Export weights | [PyTorch & Safetensors](scripts/export_pt.py) · [GGUF](scripts/export_gguf.py) |
+
+<details>
+<summary><strong>Which checkpoint should I use?</strong></summary>
+
+- `last.pt` stores the latest training state for resuming a run.
+- `best.pt` keeps the checkpoint with the lowest validation loss.
+- `checkpoints/sft/final.pt` contains the best fine-tuned weights for export.
+
+Keep the tokenizer and configuration consistent when resuming.
+
+</details>
+
+## Contributing
+
+Run `python -m pytest` before submitting a change. For a training problem, [open an issue](https://github.com/nvmook/QorGPT/issues) with your configuration, hardware, failing stage and relevant logs. Remove credentials from logs before posting.
 
 ## License
 
-QorGPT uses the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE), which restricts who may use the project. Review the [dataset terms](docs/datasets.md) before redistributing data or trained weights.
+[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) restricts who may use this project. Check the [dataset terms](docs/datasets.md) before redistributing data or weights.
