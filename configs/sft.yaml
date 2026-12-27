@@ -1,10 +1,12 @@
 data:
   val_fraction: 0.01
   system_prob: 0.3
-  turn_practice_repeats: 3  # короткие диалоги для train, 0 отключает их
+  salutation_prob: 0.1  # только вход, ответ остаётся исходным
   # меньший по токенам ответов язык повторяется, пока не догонит больший (ничего не урезается)
   balance_languages: true
   sources:
+    # Русские беседы с положительными оценками, одна ветка на обсуждение.
+    - {name: oasst_ru, path: OpenAssistant/oasst2, format: oasst, lang: ru, max_examples: 10000}
     - {name: smoltalk, path: HuggingFaceTB/smol-smoltalk, lang: en, max_examples: 100000}
     # репозитории IlyaGusev содержат скрипт загрузки, который datasets>=4 не запускает,
     # поэтому читается тот же файл данных напрямую
@@ -13,7 +15,7 @@ data:
     # код в чате только как ответ на просьбу о коде; доля намеренно небольшая и не участвует в балансе
     - {name: python, path: flytech/python-codes-25k, file: python-codes-25k.jsonl, lang: code, intro_input: true, max_examples: 5000}
     # свои примеры: LowLLM, личность Luna, объяснения Python (текст -> код -> текст), факты. Дополняйте data/mini/*.jsonl
-    - {name: mini, path: local, local: "data/mini/*.jsonl", lang: mixed, repeat: 10, max_examples: 100000}
+    - {name: mini, path: local, local: "data/mini/*.jsonl", lang: mixed, repeat: 1, max_examples: 100000}
 train:
   epochs: 3
   batch: 32

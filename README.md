@@ -101,7 +101,7 @@ Before training, create `data/mini/examples.jsonl` with one conversation per lin
 {"messages":[{"role":"user","content":"Что делает len('Луна')?"},{"role":"assistant","content":"Функция len считает символы. В слове «Луна» четыре буквы, поэтому результат равен 4."}]}
 ```
 
-The [SFT configuration](configs/sft.yaml) repeats local examples 10 times by default. Change `repeat` on the `mini` source to adjust their weight. Use a fresh `QORGPT_WORK` directory when changing the corpus so the run builds a new tokenizer and data shards.
+The [SFT configuration](configs/sft.yaml) uses each accepted local example once per epoch by default. It also includes reviewed Russian conversations from OpenAssistant. See the [training guide](docs/training.md) for reusing a pretrained checkpoint and testing multi-turn replies.
 
 </details>
 

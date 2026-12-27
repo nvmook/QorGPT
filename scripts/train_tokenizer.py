@@ -30,6 +30,8 @@ else:
                 if n >= int(t["docs_per_source"] * src["share"] * 2):
                     break
         for src in cfg["sft"]["data"]["sources"]:
+            if src.get("format") == "oasst":  # individual nodes, reconstructed at SFT only
+                continue
             local = src.get("local")  # свои примеры читаются целиком из data/mini
             rows = iter_local(local) if local else iter_rows(src["path"], src.get("config"), src.get("file"))
             for i, row in enumerate(rows):

@@ -1,58 +1,80 @@
 import importlib.util
+import random
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from qorgpt import dataset as ds
-from qorgpt.dialogues import turn_examples
+from qorgpt.dialogues import oasst_dialogues
+from qorgpt.probes import calculator_structure, reserved_question
 from qorgpt.utils import load_config
 
 HAS_TORCH = importlib.util.find_spec("torch") is not None
 
 
 class DialoguesTest(unittest.TestCase):
-    def test_paired_conversations(self):
-        rows = list(turn_examples(1337))
-        self.assertEqual(rows, list(turn_examples(1337)))
-        self.assertGreater(len(rows), 1000)
-        for i in range(0, len(rows), 5):
-            follow, contrast, switch, reverse, memory = rows[i:i + 5]
-            a, b, c, d = [ds.to_messages(r) for r in (follow, switch, reverse, memory)]
-            alt = ds.to_messages(contrast)
-            self.assertEqual(a[::2], alt[::2])
-            self.assertNotEqual(a[1], alt[1])
-            if "Сколько" not in a[2]["content"]:
-                self.assertNotEqual(a[3], alt[3])
-            self.assertEqual(a[:2], b[:2])
-            self.assertNotEqual(a[2], b[2])
-            self.assertEqual(b[2:] + b[:2], c)
-            items = d[0]["content"].removeprefix("Запомни эти слова: ").rstrip(".").split(", ")
-            self.assertIn(d[3]["content"], items)
-            question = a[0]["content"].lower().rstrip(".")
-            self.assertNotEqual(question, "перечисли три фрукта через запятую")
-            words = a[1]["content"].replace(",", "").split()
-            self.assertEqual(len(words), len(set(words)))
-            self.assertEqual(len(words), {"два": 2, "три": 3, "четыре": 4,
-                                          "2": 2, "3": 3, "4": 4}[question.split()[1]])
+    def test_reviewed_path_not_siblings(self):
+        def row(key, parent, role, **kw):
+            return dict(dict(message_id=key, parent_id=parent, text=key, lang="ru",
+                             role=role, rank=None, deleted=False, review_result=True,
+                             synthetic=False, labels={"name": ["quality"], "value": [0.8]}), **kw)
+        data = [row("q", None, "prompter"), row("a", "q", "assistant", rank=0),
+                row("wrong", "q", "assistant", rank=1), row("follow", "a", "prompter"),
+                row("reply", "follow", "assistant", labels=[dict(name="quality", value=0.8)]),
+                row("missing", "unknown", "assistant"), row("low", None, "prompter", review_result=False),
+                row("deleted", None, "prompter", deleted=True), row("orphan", "deleted", "assistant"),
+                row("generated", None, "prompter", synthetic=True), row("other", None, "prompter", lang="en")]
+        result, = oasst_dialogues(reversed(data))
+        self.assertEqual([m["content"] for m in ds.to_messages(result)], ["q", "a", "follow", "reply"])
 
-    def test_practice_only_in_new_training_data(self):
+    def test_filter_and_truncate_at_turn_boundary(self):
         class Tokenizer:
             def chat_example(self, messages):
-                token = 9 if messages[-1]["content"] == "validation" else 7
-                return [1, token], [-100, token]
+                n = len(messages) * 2
+                return [1] * n, [-100, 2] * (n // 2)
 
         cfg = load_config(smoke=True)
+        cfg["model"]["max_seq_len"] = 4
         data = cfg["sft"]["data"]
-        data.update(sources=[dict(name="test", path="test", lang="ru", max_examples=1)],
-                    val_fraction=1.0, max_examples_override=8, balance_languages=False,
-                    turn_practice_repeats=2)
+        data.update(sources=[dict(name="remote", path="test", lang="ru"),
+                             dict(name="mini", local="examples", lang="mixed")],
+                    val_fraction=1.0, system_prob=0, balance_languages=False)
+        long = {"messages": [dict(role=role, content=text) for role, text in
+                             zip(["user", "assistant"] * 2, ["a", "b", "c", "d"])]}
+        local = [dict(instruction=str(i), output="тот же ответ") for i in range(5)]
+        local.append(dict(instruction="привет, как дела? напиши калькулятор на python", output="test"))
+        local.append(dict(instruction="python", output="```python\nif :\n```"))
         with tempfile.TemporaryDirectory() as folder, patch.object(
-                ds, "iter_rows", return_value=iter([dict(instruction="q", output="validation")])):
+                ds, "iter_rows", return_value=iter([long])), patch.object(ds, "iter_local", return_value=local):
             summary = ds.prepare_sft(cfg, Tokenizer(), folder)
-            self.assertEqual(summary["examples"], {"train": 16, "val": 1})
-            self.assertEqual(ds.SftData(folder, "val").labels.tolist(), [-100, 9])
-            data["turn_practice_repeats"] = 0
+            self.assertEqual(summary["examples"], {"train": 2, "val": 1})
+            self.assertEqual(summary["sources"]["mini"]["reserved"], 1)
+            self.assertEqual(summary["sources"]["mini"]["repeated_answer"], 3)
+            self.assertEqual(summary["sources"]["mini"]["invalid_python"], 1)
+            self.assertEqual(ds.SftData(folder, "val").len.tolist(), [4])
             self.assertEqual(ds.prepare_sft(cfg, Tokenizer(), folder), summary)
+
+    def test_salutations_do_not_replace_the_request_or_answer(self):
+        openings = []
+        rng = random.Random(7)
+        src = dict(lang="ru", format="oasst")
+        source = ds.to_messages(dict(instruction="Добрый день! Помогите разобраться.", output="Чем помочь?"))
+        self.assertIsNone(ds.with_salutation(source, src, openings, rng, 1))
+        self.assertEqual(openings, ["Добрый день!"])
+        task = ds.to_messages(dict(instruction="Объясни разницу между списком и строкой.", output="Ответ"))
+        history = [dict(role="system", content="Инструкция"), *task]
+        variant = ds.with_salutation(history, src, openings, rng, 1)
+        self.assertEqual(variant[0], history[0])
+        self.assertEqual(variant[1]["content"], "Добрый день! " + task[0]["content"])
+        self.assertEqual(variant[2:], history[2:])
+        self.assertIsNone(ds.with_salutation(history, src, openings, rng, 0))
+
+    def test_static_check_does_not_accept_hello_world(self):
+        self.assertFalse(calculator_structure('Привет!\n```python\nprint("Hello, world!")\n```\nВыведет 0, 1 и 2.'))
+        self.assertFalse(calculator_structure('print("+ - * /")'))
+        self.assertTrue(calculator_structure('def ops(a,b): return a+b, a-b, a*b, a/b'))
+        self.assertTrue(reserved_question("Назови три фрукта через запятую."))
+        self.assertFalse(reserved_question("Что такое фруктоза?"))
 
 
 @unittest.skipUnless(HAS_TORCH, "нет torch")

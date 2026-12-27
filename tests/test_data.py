@@ -118,6 +118,12 @@ class DataTest(unittest.TestCase):
                 return [1] * (n + 2), [-100, -100] + [5] * n
 
         def rows(path, *a, **k):
+            if path == "OpenAssistant/oasst2":
+                for role, k, parent in [("prompter", "q", None), ("assistant", "a", "q")]:
+                    yield dict(message_id=k, parent_id=parent, text=k, role=role, lang="ru",
+                               rank=0, deleted=False, synthetic=False, review_result=True,
+                               labels={"name": ["quality"], "value": [1]})
+                return
             count = 300 if "smoltalk" in path else 40
             for i in range(count):
                 yield {"instruction": f"{path} {i}", "output": f"{path[:5]}{i:04d}" * 3}

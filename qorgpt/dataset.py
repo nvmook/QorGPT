@@ -1,10 +1,11 @@
 """Очистка, загрузка, токенизация и packing. Импорт не требует torch."""
-import collections, glob, hashlib, json, random, re, time
+import ast, collections, glob, hashlib, json, random, re, time, warnings
 from pathlib import Path
 
 import numpy as np
 
-from .dialogues import turn_examples
+from .dialogues import oasst_dialogues
+from .probes import prompt_key, reserved_question
 from .tokenizer import ROLES, normalize
 from .utils import ROOT, log, read_json, write_json
 
@@ -100,6 +101,8 @@ def pretrain_doc(src, row, d):
     if msgs is None or msgs[0]["role"] == "system":  # чужие системные промпты ломают личность и формат
         return None
     text = doc_text(msgs)
+    if any(reserved_question(m["content"]) for m in msgs if m["role"] == "user"):
+        return None
     if "<think>" in text or IDENTITY_RE.search(text):
         return None
     if any(m["role"] == "assistant" and is_repetitive(m["content"]) for m in msgs):
@@ -302,6 +305,46 @@ def balance_indices(langs, targets, seed):
     return extra, {"before": before, "after": totals, "repeated_examples": repeats}
 
 
+PYTHON_BLOCK = re.compile(r"^```(?:python|py|python3)[ \t]*\n(.*?)^```", re.M | re.S | re.I)
+
+
+def valid_python_blocks(text):
+    """Check explicitly marked Python examples without executing dataset code."""
+    for code in PYTHON_BLOCK.findall(text):
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", SyntaxWarning)
+                if not ast.parse(code).body:
+                    return False
+        except (SyntaxError, ValueError, RecursionError):
+            return False
+    return True
+
+
+SALUTATION = re.compile(
+    r"^((?:привет|здравствуй(?:те)?|добр(?:ый (?:день|вечер)|ое утро))[,!.?]+)\s+", re.I)
+
+
+def with_salutation(messages, src, openings, rng, probability):
+    """Vary the first user input only. Call after splitting, on training rows only."""
+    first = int(messages[0]["role"] == "system")
+    question = messages[first]["content"]
+    opening = SALUTATION.match(question)
+    if opening:
+        if src.get("format") == "oasst" and opening[1] not in openings:
+            openings.append(opening[1])
+        return None
+    if (not openings or src["lang"] != "ru" or len(question) < 20
+            or not re.match("[А-Яа-яЁё]", question) or rng.random() >= probability):
+        return None
+    text = rng.choice(openings) + " " + question
+    if reserved_question(text):
+        return None
+    variant = list(messages)
+    variant[first] = dict(role="user", content=text)
+    return variant
+
+
 def prepare_sft(cfg, tok, out_dir):
     d = cfg["sft"]["data"]
     out = Path(out_dir)
@@ -315,23 +358,23 @@ def prepare_sft(cfg, tok, out_dir):
     train_langs = []
     rng = random.Random(cfg["seed"])
     system = ["You are a helpful assistant.", "Ты полезный ассистент."]
-    sources = list(d["sources"])
-    repeats = d.get("turn_practice_repeats", 0)
-    if type(repeats) is not int or repeats < 0:
-        raise ValueError("turn_practice_repeats must be a non-negative integer")
-    if repeats:
-        sources.append(dict(name="turn_practice", generated=True, lang="mixed",
-                            repeat=repeats, max_examples=float("inf")))
-    for src in sources:
+    # Collect only generic salutations, never names or free-form snippets.
+    openings = []
+    prefix_rng = random.Random(cfg["seed"] + 1)
+    answer_counts = collections.Counter()
+    answer_splits = {}
+    for src in d["sources"]:
         limit = d.get("max_examples_override") or src["max_examples"]
-        st = stats[src["name"]] = {"kept": 0, "invalid": 0, "too_long": 0, "duplicate": 0, "repetitive": 0, "identity": 0}
-        train_only = bool(src.get("local") or src.get("generated"))
-        if src.get("generated"):
-            rows_iter = turn_examples(cfg["seed"])
-        elif src.get("local"):
+        st = stats[src["name"]] = dict(kept=0, invalid=0, too_long=0, duplicate=0,
+                                       repetitive=0, identity=0, invalid_python=0,
+                                       repeated_answer=0, multi_turn=0, reserved=0, prefixed=0)
+        train_only = bool(src.get("local"))
+        if train_only:
             rows_iter = iter_local(src["local"])
         else:
             rows_iter = iter_rows(src["path"], src.get("config"), src.get("file"))
+            if src.get("format") == "oasst":
+                rows_iter = oasst_dialogues(rows_iter, src["lang"])
         for row in rows_iter:
             if st["kept"] >= limit:
                 break
@@ -345,20 +388,50 @@ def prepare_sft(cfg, tok, out_dir):
             if not train_only and IDENTITY_RE.search(doc_text(msgs)):
                 st["identity"] += 1
                 continue
-            h = digest("\n".join(m["content"] for m in msgs))
-            if h in seen:
-                st["duplicate"] += 1
+            if any(reserved_question(m["content"]) for m in msgs if m["role"] == "user"):
+                st["reserved"] += 1
                 continue
-            seen.add(h)
-            if msgs[0]["role"] != "system" and rng.random() < d["system_prob"]:
+            # Keep complete pairs that fit. Never truncate a reply or drop its question.
+            add_system = msgs[0]["role"] != "system" and rng.random() < d["system_prob"]
+            if add_system:
                 lang = 1 if re.search("[а-яА-Я]", msgs[0]["content"]) else 0
                 msgs = [{"role": "system", "content": system[lang]}] + msgs
             ids, labels = tok.chat_example(msgs)
+            while len(ids) > limit_len and len(msgs) >= 4:
+                msgs = msgs[:-2]
+                ids, labels = tok.chat_example(msgs)
             if len(ids) > limit_len:
-                st["too_long"] += 1  # не обрезаем: обрезка учит обрывать ответы
+                st["too_long"] += 1
                 continue
-            # свои примеры целиком идут в train (их мало), и повторяются repeat раз
-            split = "train" if train_only else ("val" if is_validation(h, d["val_fraction"]) else "train")
+            body = msgs[1:] if msgs[0]["role"] == "system" else msgs
+            h = digest(doc_text(body))
+            if h in seen:
+                st["duplicate"] += 1
+                continue
+            replies = doc_text(body[1::2])
+            if not valid_python_blocks(replies):
+                st["invalid_python"] += 1
+                continue
+            # Keep alternate replies to the same question on the same side of the split.
+            question = digest(prompt_key(SALUTATION.sub("", body[0]["content"])))
+            split = "train" if train_only or not is_validation(question, d["val_fraction"]) else "val"
+            # Limit boilerplate while allowing common short replies like "yes" or "42".
+            if len(replies) >= 80 or train_only:
+                key = digest(replies)
+                if answer_counts[key] >= 2 or answer_splits.get(key, split) != split:
+                    st["repeated_answer"] += 1
+                    continue
+                answer_counts[key] += 1
+                answer_splits[key] = split
+            if split == "train":
+                variant = with_salutation(msgs, src, openings, prefix_rng, d.get("salutation_prob", 0))
+                if variant is not None:
+                    new_ids, new_labels = tok.chat_example(variant)
+                    if len(new_ids) <= limit_len:
+                        ids, labels = new_ids, new_labels
+                        st["prefixed"] += 1
+            seen.add(h)
+            st["multi_turn"] += int(len(body) >= 4)
             for _ in range(src.get("repeat", 1) if train_only else 1):
                 splits[split][0].append(np.array(ids, dtype=np.uint16))
                 splits[split][1].append(np.array(labels, dtype=np.int32))
