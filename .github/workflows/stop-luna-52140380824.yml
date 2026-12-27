@@ -1,0 +1,17 @@
+name: Stop Luna 0.4 monitor 52140380824
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/stop-luna-52140380824.yml']
+permissions:
+  actions: write
+jobs:
+  cancel:
+    if: github.repository == 'nvmook/QorGPT' && github.event.before == '8b440fae3564a7ca223c2af874fecb6b79d34a81'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Cancel the existing Luna 0.4 monitor only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel 52140380824 --repo nvmook/QorGPT
