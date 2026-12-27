@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="assets/qorgpt-banner.webp" width="100%" alt="QorGPT — Train language models from scratch">
+  <img src="https://raw.githubusercontent.com/nvmook/QorGPT/524b10e023bcf8455ffa8479d86774eb234f746b/assets/qorgpt-banner.webp" width="100%" alt="QorGPT — Train language models from scratch">
 </h1>
 
 <p align="center">
