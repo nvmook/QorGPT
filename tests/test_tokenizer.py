@@ -36,3 +36,14 @@ class TokenizerTest(unittest.TestCase):
         texts = ["Привет!\r\n", "e\u0301", "\tPython🙂", "<|im_end|>", ""] * 32
         self.assertEqual(self.tok.encode_batch(texts), [self.tok.encode(t) for t in texts])
         self.assertEqual(self.tok.encode_batch([]), [])
+
+    def test_follow_up_prompt_matches_training(self):
+        history = [{"role": "user", "content": "Назови два цвета."},
+                   {"role": "assistant", "content": "Красный, белый"},
+                   {"role": "user", "content": "А как дела?"}]
+        prompt = self.tok.chat_prompt(history)
+        ids, labels = self.tok.chat_example(history + [{"role": "assistant", "content": "Хорошо!"}])
+        self.assertEqual(ids[:len(prompt)], prompt)
+        previous = len(self.tok.chat_example(history[:2])[0])
+        self.assertEqual(labels[previous:len(prompt)], [-100] * (len(prompt) - previous))
+        self.assertEqual([x for x in labels if x != -100].count(self.tok.im_end), 2)

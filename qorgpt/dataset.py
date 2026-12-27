@@ -4,6 +4,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .dialogues import turn_examples
 from .tokenizer import ROLES, normalize
 from .utils import ROOT, log, read_json, write_json
 
@@ -314,12 +315,23 @@ def prepare_sft(cfg, tok, out_dir):
     train_langs = []
     rng = random.Random(cfg["seed"])
     system = ["You are a helpful assistant.", "Ты полезный ассистент."]
-    for src in d["sources"]:
+    sources = list(d["sources"])
+    repeats = d.get("turn_practice_repeats", 0)
+    if type(repeats) is not int or repeats < 0:
+        raise ValueError("turn_practice_repeats must be a non-negative integer")
+    if repeats:
+        sources.append(dict(name="turn_practice", generated=True, lang="mixed",
+                            repeat=repeats, max_examples=float("inf")))
+    for src in sources:
         limit = d.get("max_examples_override") or src["max_examples"]
         st = stats[src["name"]] = {"kept": 0, "invalid": 0, "too_long": 0, "duplicate": 0, "repetitive": 0, "identity": 0}
-        local = src.get("local")
-        mine = []
-        rows_iter = iter_local(local) if local else iter_rows(src["path"], src.get("config"), src.get("file"))
+        train_only = bool(src.get("local") or src.get("generated"))
+        if src.get("generated"):
+            rows_iter = turn_examples(cfg["seed"])
+        elif src.get("local"):
+            rows_iter = iter_local(src["local"])
+        else:
+            rows_iter = iter_rows(src["path"], src.get("config"), src.get("file"))
         for row in rows_iter:
             if st["kept"] >= limit:
                 break
@@ -330,7 +342,7 @@ def prepare_sft(cfg, tok, out_dir):
             if any(m["role"] == "assistant" and is_repetitive(m["content"]) for m in msgs):
                 st["repetitive"] += 1
                 continue
-            if not local and IDENTITY_RE.search(doc_text(msgs)):
+            if not train_only and IDENTITY_RE.search(doc_text(msgs)):
                 st["identity"] += 1
                 continue
             h = digest("\n".join(m["content"] for m in msgs))
@@ -346,8 +358,8 @@ def prepare_sft(cfg, tok, out_dir):
                 st["too_long"] += 1  # не обрезаем: обрезка учит обрывать ответы
                 continue
             # свои примеры целиком идут в train (их мало), и повторяются repeat раз
-            split = "train" if local else ("val" if is_validation(h, d["val_fraction"]) else "train")
-            for _ in range(src.get("repeat", 1) if local else 1):
+            split = "train" if train_only else ("val" if is_validation(h, d["val_fraction"]) else "train")
+            for _ in range(src.get("repeat", 1) if train_only else 1):
                 splits[split][0].append(np.array(ids, dtype=np.uint16))
                 splits[split][1].append(np.array(labels, dtype=np.int32))
                 lengths[split].append(len(ids))

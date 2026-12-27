@@ -53,7 +53,8 @@ def generate(model, ids, max_new_tokens=128, eos_ids=(), temperature=0.7, top_k=
             logits, cache = model(x, cache=cache, use_cache=True)
         else:
             logits = model(torch.tensor([seq], device=device))
-        f = filter_logits(logits[0, -1], temperature, top_k, top_p, repetition_penalty, seq)
+        # A follow-up may need to quote the user or a previous reply verbatim.
+        f = filter_logits(logits[0, -1], temperature, top_k, top_p, repetition_penalty, out)
         nxt = int(f.argmax()) if temperature <= 0 else int(torch.multinomial(torch.softmax(f, -1), 1))
         if nxt in eos_ids:
             break

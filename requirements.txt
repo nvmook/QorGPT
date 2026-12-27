@@ -8,3 +8,4 @@ sentencepiece>=0.2.0
 datasets>=3.0
 zstandard
 safetensors
+jinja2>=3.1

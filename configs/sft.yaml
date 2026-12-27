@@ -1,6 +1,7 @@
 data:
   val_fraction: 0.01
   system_prob: 0.3
+  turn_practice_repeats: 3  # короткие диалоги для train, 0 отключает их
   # меньший по токенам ответов язык повторяется, пока не догонит больший (ничего не урезается)
   balance_languages: true
   sources:

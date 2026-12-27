@@ -175,13 +175,23 @@ def export_gguf(tools_dir=None):
     model.float()
     c, tok = cfg["model"], Tokenizer(w / "tokenizer" / "tokenizer.model")
 
+    from jinja2 import Template
+    template = Template(CHAT_TEMPLATE, keep_trailing_newline=True)
     refs = {"ctx": c["max_seq_len"], "tokenization": [], "generation": []}
     for _, q in PROMPTS[:4]:
-        ids = tok.chat_prompt([{"role": "user", "content": q}])
-        text = f"<|im_start|>user\n{q}<|im_end|>\n<|im_start|>assistant\n"
+        messages = [{"role": "user", "content": q}]
+        ids = tok.chat_prompt(messages)
+        text = template.render(messages=messages, add_generation_prompt=True)
         refs["tokenization"].append((text, ids))
         new = generate(model, ids, max_new_tokens=12, temperature=0, repetition_penalty=1.0)
         refs["generation"].append((ids, new))
+
+    # Check the role boundaries and final assistant prefix across turns too.
+    history = [{"role": "user", "content": "Назови два цвета."},
+               {"role": "assistant", "content": "Красный, белый"},
+               {"role": "user", "content": "А как дела?"}]
+    text = template.render(messages=history, add_generation_prompt=True)
+    refs["tokenization"].append((text, tok.chat_prompt(history)))
 
     report = {"llama_cpp_ref": LLAMA_REF, "llama_cpp_commit": commit, "files": {}}
     tmp_f16 = out / "f16.unverified"
