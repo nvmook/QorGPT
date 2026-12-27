@@ -1,0 +1,40 @@
+name: Verify Luna 0.4 shutdown
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/verify-luna-stop.yml']
+permissions: {}
+jobs:
+  stop-checks:
+    if: github.repository == 'nvmook/QorGPT' && github.event.before == '5530de453b5883d60eea60c288cb0439b9afa6ab'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: write
+    steps:
+      - name: Stop CPU smoke checks triggered by the shutdown commits
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for id in 52143413212 52143538609 $(gh run list -R nvmook/QorGPT --commit "$GITHUB_SHA" --workflow ci.yml --json databaseId --jq '.[].databaseId'); do
+            if [ "$(gh run view "$id" -R nvmook/QorGPT --json status --jq '.status')" != "completed" ]; then
+              gh run cancel "$id" -R nvmook/QorGPT
+            fi
+          done
+  status:
+    if: github.repository == 'nvmook/QorGPT' && github.event.before == '5530de453b5883d60eea60c288cb0439b9afa6ab'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - run: pip install -q "kaggle>=1.7"
+      - name: Read only the status of the original Kaggle job
+        env:
+          KAGGLE_JSON: ${{ secrets.KAGGLE_JSON }}
+        run: |
+          mkdir -p ~/.kaggle
+          umask 077
+          printf '%s' "$KAGGLE_JSON" > ~/.kaggle/kaggle.json
+          trap 'rm -f ~/.kaggle/kaggle.json' EXIT
+          kaggle kernels status nvmook/luna-0-4-full-a
