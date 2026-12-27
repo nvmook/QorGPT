@@ -13,7 +13,8 @@ def rope_table(head_dim, max_len, theta):
 def apply_rope(x, cos, sin):
     """Поворот соседних пар (x0,x1),(x2,x3)... — раскладка llama.cpp (ROPE_TYPE_NORM),
     поэтому веса Q/K экспортируются в GGUF без перестановки."""
-    a, b = x.float()[..., 0::2], x.float()[..., 1::2]
+    fp32 = x.float()
+    a, b = fp32[..., 0::2], fp32[..., 1::2]
     out = torch.stack((a * cos - b * sin, a * sin + b * cos), dim=-1)
     return out.flatten(-2).type_as(x)
 

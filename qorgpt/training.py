@@ -67,9 +67,10 @@ def init_distributed(status_file):
 
 
 def reduce_(values, device, op="sum"):
+    if not dist.is_initialized():
+        return values
     t = torch.tensor(values, dtype=torch.float64, device=device)
-    if dist.is_initialized():
-        dist.all_reduce(t, op=dist.ReduceOp.SUM if op == "sum" else dist.ReduceOp.MAX)
+    dist.all_reduce(t, op=dist.ReduceOp.SUM if op == "sum" else dist.ReduceOp.MAX)
     return t.tolist()
 
 
@@ -82,17 +83,21 @@ def loss_sum(model, x, y, device, amp):
 @torch.no_grad()
 def validate(model, data, batches, micro, rank, world, device, amp):
     model.eval()
-    total, count = 0.0, 0
+    total = torch.zeros((), device=device, dtype=torch.float64)
+    count = 0
     n = min(len(data), batches * micro * world)
     # равномерно по всему validation, а не только первый источник
     idx = [int(i * len(data) / n) for i in range(n)][rank::world]
     for i in range(0, len(idx), micro):
         part = idx[i:i + micro]
         x, y = collate([data[j] for j in part])
-        total += loss_sum(model, x.to(device), y.to(device), device, amp).item()
+        total.add_(loss_sum(model, x.to(device), y.to(device), device, amp))
         count += int((y != -100).sum())
     model.train()
-    total, count = reduce_([total, count], device)
+    stats = torch.stack((total, total.new_tensor(count)))
+    if dist.is_initialized():
+        dist.all_reduce(stats)
+    total, count = stats.tolist()
     return total / max(count, 1)
 
 
@@ -181,10 +186,13 @@ def _train(stage, cfg, w, out, status_file, rank, world, device, max_seconds, mi
     if saved_best:
         best = min(best, saved_best["val_loss"])
 
-    net = DDP(model, device_ids=[device.index] if amp else None) if world > 1 else model
+    # Буферы cos/sin одинаковы и неизменны на всех GPU.
+    net = DDP(model, device_ids=[device.index] if amp else None,
+              broadcast_buffers=False) if world > 1 else model
     log(f"[{stage}] параметры {model.num_parameters():,} | GPU/процессов {world} | micro {micro} x accum "
         f"{accum} x {world} = {batch} посл./шаг | шагов {total}")
-    log(f"  {gpu_stats()}")
+    if rank == 0:
+        log(f"  {gpu_stats()}")
 
     def save_last():
         # вызывается ВСЕМИ ранками (сбор RNG), пишет только rank 0
@@ -217,21 +225,39 @@ def _train(stage, cfg, w, out, status_file, rank, world, device, max_seconds, mi
     batches = iter(loader)
     model.train()
     t_log = t_save = time.time()
-    acc_loss = acc_count = acc_tokens = 0.0
+    acc_loss = torch.zeros((), device=device, dtype=torch.float64)
+    acc_tokens = 0
+    log_start_step = step
+    last_scale = scaler.get_scale()
     last_train = read_json(out / "metrics.json", {}).get("train_loss")
     train_seconds = read_json(out / "metrics.json", {}).get("seconds", 0.0)
     mark = time.time()
 
     while step < total:
         stop = _STOP or (max_seconds and time.time() - start_time > max_seconds)
-        if reduce_([float(bool(stop))], device, "max")[0]:
+        due = time.time() - t_save > t["save_every_minutes"] * 60
+        stop, due = reduce_([float(bool(stop)), float(due)], device, "max")
+        if stop:
             save_last()
             if rank == 0:
                 write_json(status_file, {"state": "interrupted", "step": step, "total": total})
             return
-        indices = train.step_indices(step, batch, seed)
-        denom = train.targets(indices)
-        step_tokens = 0
+        if due:
+            train_seconds += time.time() - mark
+            mark = time.time()
+            save_last()
+            if rank == 0:
+                write_json(out / "metrics.json", {"train_loss": last_train, "seconds": train_seconds})
+            t_save = time.time()
+        # Число целей известно для всего глобального batch до копирования на GPU.
+        if stage == "pretraining":
+            denom = batch * train.seq
+            step_tokens = denom // world
+        else:
+            indices = train.step_indices(step, batch, seed)
+            denom = train.targets(indices)
+            if step == 0 and world > 1:
+                step_tokens = train.targets(indices[rank::world])
         for micro_i in range(accum):
             x, y = next(batches)
             x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
@@ -241,18 +267,16 @@ def _train(stage, cfg, w, out, status_file, rank, world, device, max_seconds, mi
                 ls = loss_sum(net, x, y, device, amp)
                 # DDP усредняет по ранкам, поэтому умножаем на world
                 scaler.scale(ls * world / denom).backward()
-            acc_loss += ls.item()
-            n = int((y != -100).sum())
-            acc_count += n
-            step_tokens += n
+            acc_loss.add_(ls.detach())
         scaler.unscale_(opt)
         torch.nn.utils.clip_grad_norm_(model.parameters(), t["grad_clip"])
-        scale_before = scaler.get_scale()
         scaler.step(opt)
         scaler.update()
         opt.zero_grad(set_to_none=True)
-        if scaler.get_scale() >= scale_before:  # шаг не пропущен из-за inf/nan
+        new_scale = scaler.get_scale()
+        if new_scale >= last_scale:  # шаг не пропущен из-за inf/nan
             sched.step()
+        last_scale = new_scale
         step += 1
         tokens += denom
         acc_tokens += denom
@@ -266,25 +290,22 @@ def _train(stage, cfg, w, out, status_file, rank, world, device, max_seconds, mi
             if max(sums) - min(sums) > 1e-3 * max(1.0, abs(sums[0])) or any(i[1] == 0 for i in info):
                 raise RuntimeError(f"DDP не синхронизирован или GPU простаивает: {info}")
         if step % t["log_every"] == 0 or step == total:
-            total_loss, count = reduce_([acc_loss, acc_count], device)
+            # acc_tokens уже включает все ранки, суммировать нужно только loss.
+            if world > 1:
+                dist.all_reduce(acc_loss)
+            last_train = acc_loss.item() / max(acc_tokens, 1)
             dt = time.time() - t_log
-            last_train = total_loss / max(count, 1)
+            eta = (total - step) * dt / (step - log_start_step) / 3600
             mem = torch.cuda.max_memory_allocated() / 2**30 if amp else 0
             log(f"[{stage}] {step}/{total} ({100 * step / total:.1f}%) loss {last_train:.4f} "
                 f"lr {opt.param_groups[0]['lr']:.2e} {acc_tokens / dt:,.0f} tok/s VRAM {mem:.1f}GiB "
-                f"ETA {(total - step) * dt / max(acc_tokens / denom, 1) / 3600:.2f}h | {gpu_stats()}")
+                f"ETA {eta:.2f}h | {gpu_stats() if rank == 0 else ''}")
+            log_start_step = step
             t_log = time.time()
-            acc_loss = acc_count = acc_tokens = 0.0
+            acc_loss.zero_()
+            acc_tokens = 0
         if step % t["eval_every"] == 0 and step < total:
             evaluate()
-        due = time.time() - t_save > t["save_every_minutes"] * 60
-        if reduce_([float(due)], device, "max")[0]:
-            train_seconds += time.time() - mark
-            mark = time.time()
-            save_last()
-            if rank == 0:
-                write_json(out / "metrics.json", {"train_loss": last_train, "seconds": train_seconds})
-            t_save = time.time()
 
     val_loss = evaluate()
     save_last()

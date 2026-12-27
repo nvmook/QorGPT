@@ -1,11 +1,12 @@
 """SentencePiece BPE + ChatML."""
-import os, shutil, unicodedata
+import os, re, shutil, unicodedata
 from pathlib import Path
 
 from .utils import sha256_file, write_json
 
 IM_START, IM_END = "<|im_start|>", "<|im_end|>"
 ROLES = ("system", "user", "assistant")
+_CONTROLS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff]")
 CHAT_TEMPLATE = ("{% for m in messages %}<|im_start|>{{ m['role'] }}\n{{ m['content'] }}<|im_end|>\n"
                  "{% endfor %}{% if add_generation_prompt %}<|im_start|>assistant\n{% endif %}")
 
@@ -13,7 +14,7 @@ CHAT_TEMPLATE = ("{% for m in messages %}<|im_start|>{{ m['role'] }}\n{{ m['cont
 def normalize(text: str) -> str:
     """Единая нормализация для подготовки данных и inference."""
     text = unicodedata.normalize("NFC", text.replace("\r\n", "\n").replace("\r", "\n"))
-    return "".join(c for c in text if c in "\n\t" or unicodedata.category(c) not in ("Cc", "Cs"))
+    return _CONTROLS.sub("", text)
 
 
 def train_tokenizer(corpus_path, out_dir, vocab_size, coverage=0.9995,
@@ -53,10 +54,16 @@ class Tokenizer:
         for i in (self.im_start, self.im_end):
             if not self.sp.is_control(i):
                 raise ValueError("ChatML-токены не являются CONTROL")
+        self._newline = self.encode("\n")
+        self._assistant = self.encode("assistant\n")
 
     def encode(self, text):
         # CONTROL-токены из пользовательского текста НЕ распознаются (защита от инъекции ролей)
         return self.sp.encode(normalize(text))
+
+    def encode_batch(self, texts):
+        threads = min(4, os.cpu_count() or 1, len(texts))
+        return self.sp.encode([normalize(t) for t in texts], num_threads=threads) if texts else []
 
     def decode(self, ids):
         return self.sp.decode([int(i) for i in ids])
@@ -64,13 +71,13 @@ class Tokenizer:
     def message(self, role, content):
         if role not in ROLES:
             raise ValueError(f"неизвестная роль: {role}")
-        return [self.im_start] + self.encode(f"{role}\n{content}") + [self.im_end] + self.encode("\n")
+        return [self.im_start] + self.encode(f"{role}\n{content}") + [self.im_end] + self._newline
 
     def chat_prompt(self, messages):
         ids = [self.bos_id]
         for m in messages:
             ids += self.message(m["role"], m["content"])
-        return ids + [self.im_start] + self.encode("assistant\n")
+        return ids + [self.im_start] + self._assistant
 
     def chat_example(self, messages):
         """ids и labels; цели (не -100) — только ответы assistant и их <|im_end|>."""
@@ -79,10 +86,10 @@ class Tokenizer:
             part = self.message(m["role"], m["content"])
             lab = [-100] * len(part)
             if m["role"] == "assistant":
-                tail = len(self.encode("\n"))
-                body = self.encode(f"assistant\n{m['content']}")
+                tail = len(self._newline)
+                body = part[1:1 + len(self._assistant)]
                 # граница head/body берётся из полной токенизации строки
-                head = 1 + _common_prefix(body, self.encode("assistant\n"))
+                head = 1 + _common_prefix(body, self._assistant)
                 lab[head:len(part) - tail] = part[head:len(part) - tail]
             ids += part
             labels += lab

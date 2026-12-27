@@ -25,8 +25,11 @@ result = {"token": TOKEN, "complete": False, "error": None}
 try:
     ks.restore_previous()
     ks.run_script("train_tokenizer.py")
-    ks.run_script("prepare_data.py")
-    if ks.train("pretraining", 9.5) and ks.train("sft", 9.5):  # запас на экспорт и бенчмарки
+    ks.run_script("prepare_data.py", "--stage", "pretraining")
+    pretrained = ks.train("pretraining", 9.5)
+    if pretrained:
+        ks.run_script("prepare_data.py", "--stage", "sft")
+    if pretrained and ks.train("sft", 9.5):  # запас на экспорт и бенчмарки
         for name in ("evaluate.py", "export_pt.py", "export_gguf.py", "benchmark.py"):
             ks.run_script(name)
         shutil.make_archive("/kaggle/working/luna_dist", "zip", Path(os.environ["QORGPT_WORK"]) / "dist")

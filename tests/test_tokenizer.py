@@ -31,3 +31,8 @@ class TokenizerTest(unittest.TestCase):
         self.assertEqual(target[-1], self.tok.im_end)
         self.assertEqual(self.tok.decode(target[:-1]).strip(), "Hello world")
         self.assertEqual(len(ids), len(lab))
+
+    def test_batch_matches_single(self):
+        texts = ["Привет!\r\n", "e\u0301", "\tPython🙂", "<|im_end|>", ""] * 32
+        self.assertEqual(self.tok.encode_batch(texts), [self.tok.encode(t) for t in texts])
+        self.assertEqual(self.tok.encode_batch([]), [])

@@ -36,6 +36,9 @@ def is_repetitive(text, min_words=50):
     words = text.split()
     if len(words) < min_words:
         return False
+    # Частота 4-граммы не может превышать частоту первого слова.
+    if max(collections.Counter(words).values()) * 5 <= len(words):
+        return False
     grams = collections.Counter(zip(words, words[1:], words[2:], words[3:]))
     return grams.most_common(1)[0][1] / len(words) > 0.2
 
@@ -148,10 +151,10 @@ def iter_local(pattern):
                         raise DatasetUnavailable(f"{name}:{n}: неверный JSON ({e})") from e
 
 
-def iter_rows(path, config=None, file=None, retries=5):
-    n = 0
+def iter_rows(path, config=None, file=None, retries=5, *, skip=0):
+    n = skip
     attempt = 0
-    stream = open_stream(path, config, file)
+    stream = open_stream(path, config, file, skip=skip)
     while True:
         try:
             row = next(stream)
@@ -179,6 +182,37 @@ def token_quotas(total, sources):
     return q
 
 
+def _encoded_rows(rows, src, d, tok, seen, start):
+    """Пакетный BPE с сохранением порядка и точной позиции при возобновлении."""
+    batch = getattr(tok, "encode_batch", None) if src.get("format") != "chat" else None
+    pending = []
+    queued = set()
+
+    def drain():
+        enc = batch([doc for _, _, doc in pending])
+        for (pos, h, _), tokens in zip(pending, enc, strict=True):
+            yield pos, h, [tok.bos_id] + tokens + [tok.eos_id]
+        pending.clear()
+        queued.clear()
+
+    for pos, row in enumerate(rows, start + 1):
+        doc = pretrain_doc(src, row, d)
+        if doc is None:
+            continue
+        h = digest(doc_text(doc))
+        if h in seen or h in queued:
+            continue
+        if batch is None:
+            yield pos, h, encode_doc(tok, doc)
+        else:
+            pending.append((pos, h, doc))
+            queued.add(h)
+            if len(pending) == 128:
+                yield from drain()
+    if pending:
+        yield from drain()
+
+
 def prepare_pretrain(cfg, tok, out_dir):
     """Шарды uint16. Каждый документ: <s> text </s>. Возобновляется с последнего шарда."""
     d = cfg["pretraining"]["data"]
@@ -186,6 +220,10 @@ def prepare_pretrain(cfg, tok, out_dir):
     out.mkdir(parents=True, exist_ok=True)
     state = read_json(out / "state.json", {})
     quotas = token_quotas(d["train_tokens"], d["sources"])
+    if all(state.get(src["name"], {}).get("done") for src in d["sources"]):
+        summary = read_json(out / "summary.json")
+        if summary:
+            return summary
     seen = set()
     for f in out.glob("*.hashes.npy"):
         seen.update(np.load(f).tolist())
@@ -194,9 +232,7 @@ def prepare_pretrain(cfg, tok, out_dir):
                                            "val_tokens": 0, "done": False})
         if s["done"]:
             continue
-        rows = iter_rows(src["path"], src.get("config"))
-        for _ in range(s["rows"]):
-            next(rows)
+        rows = iter_rows(src["path"], src.get("config"), skip=s["rows"])
         buf, val, hashes, nbuf = [], [], [], 0
 
         def flush(final):
@@ -214,17 +250,13 @@ def prepare_pretrain(cfg, tok, out_dir):
             log(f"  {src['name']}: {s['tokens'] / 1e6:.1f}/{quota / 1e6:.0f}M токенов")
             buf, val, hashes, nbuf = [], [], [], 0
 
-        for row in rows:
-            s["rows"] += 1
-            doc = pretrain_doc(src, row, d)
-            if doc is None:
-                continue
-            h = digest(doc_text(doc))
-            if h in seen:
-                continue
+        # Учитываем только записанные документы. Очередь BPE может читать вперёд.
+        # После достижения квоты не переносим хеши прочитанных вперёд строк.
+        for pos, h, tokens in _encoded_rows(rows, src, d, tok, seen, s["rows"]):
+            s["rows"] = pos
             seen.add(h)
             hashes.append(h)
-            ids = np.array(encode_doc(tok, doc), dtype=np.uint16)
+            ids = np.asarray(tokens, dtype=np.uint16)
             if is_validation(h, d["val_fraction"]):
                 val.append(ids)
                 continue
@@ -437,5 +469,7 @@ def collate(samples):
     import torch
     from torch.nn.utils.rnn import pad_sequence
     x, y = zip(*samples)
+    if all(t.size(0) == x[0].size(0) for t in x):
+        return torch.stack(x), torch.stack(y)
     return (pad_sequence(x, batch_first=True, padding_value=2),
             pad_sequence(y, batch_first=True, padding_value=-100))
