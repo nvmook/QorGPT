@@ -26,6 +26,30 @@ def secret(name, prompt=None):
     return value
 
 
+def setup_hf_auth():
+    """Load credentials inside Kaggle before starting any dataset workers."""
+    token = (secret("HF_TOKEN") or "").strip()
+    if not token:
+        os.environ.pop("HF_TOKEN", None)
+        print("HF Hub: HF_TOKEN недоступен. Подключите его в Kaggle Secrets для этого ядра.", flush=True)
+        return
+
+    os.environ["HF_TOKEN"] = token
+    from huggingface_hub import whoami
+    try:
+        whoami(token=token)
+    except Exception as exc:
+        # Never log the exception or response body. A transient failure should
+        # not disable auth or prevent a checkpoint from resuming.
+        if getattr(getattr(exc, "response", None), "status_code", None) == 401:
+            os.environ.pop("HF_TOKEN", None)
+            print("HF Hub: HF_TOKEN отклонён (401). Продолжаем без него.", flush=True)
+        else:
+            print("HF Hub: проверка не удалась. Продолжаем с HF_TOKEN.", flush=True)
+    else:
+        print("HF Hub: авторизация подтверждена.", flush=True)
+
+
 def setup_kaggle_auth(upload_path=None):
     """Необязательна для обучения; нужна только для Kaggle API."""
     works = lambda: subprocess.run(["kaggle", "datasets", "list", "-p", "1"],

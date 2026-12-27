@@ -23,6 +23,7 @@ sys.path[:0] = [str(CODE), str(CODE / "kaggle")]
 import kaggle_setup as ks
 result = {"token": TOKEN, "complete": False, "error": None}
 try:
+    ks.setup_hf_auth()
     ks.restore_previous()
     ks.run_script("train_tokenizer.py")
     ks.run_script("prepare_data.py", "--stage", "pretraining")
@@ -59,6 +60,9 @@ try:
         if hashlib.sha256((FILES / name).read_bytes()).hexdigest() != manifest[name]["sha256"]:
             raise RuntimeError("SHA256 не совпал: " + name)
     subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-r", str(CODE / "requirements.txt")], check=True)
+    sys.path[:0] = [str(CODE), str(CODE / "kaggle")]
+    import kaggle_setup as ks
+    ks.setup_hf_auth()
     subprocess.run([sys.executable, str(CODE / "scripts/benchmark.py"), "--model", str(FILES / MODEL_FILE),
                     "--tokenizer", str(FILES / "tokenizer.model")], check=True)
     shutil.copy("/kaggle/temp/work/dist/benchmarks.json", "/kaggle/working/benchmarks.json")

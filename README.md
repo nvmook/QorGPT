@@ -113,6 +113,8 @@ The [Train QorGPT workflow](.github/workflows/train.yml) runs training on a Kagg
 2. Open **Actions → Train QorGPT → Run workflow**. Choose `Luna`, set a version and keep `command=start` and `mode=smoke`.
 3. Check the logs and download the resulting artifact. When you are ready for a full run, choose `mode=full` and review the release type.
 
+For authenticated Hugging Face downloads, add a read-only `HF_TOKEN` to **Kaggle Secrets** and grant access to each training kernel (`-a` and `-b`). If you run standalone benchmarks, attach it to `-bench` too. A GitHub Actions secret alone won't reach Kaggle. Each new kernel session checks access before launching workers. Missing or rejected tokens still allow public downloads at anonymous rate limits.
+
 > [!IMPORTANT]
 > A successful full training run publishes a GitHub release. The default is a prerelease.
 
