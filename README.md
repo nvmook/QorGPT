@@ -107,13 +107,17 @@ The [SFT configuration](configs/sft.yaml) uses each accepted local example once 
 
 ## Kaggle
 
-The [Train QorGPT workflow](.github/workflows/train.yml) runs training on a Kaggle GPU. GitHub Actions monitors the job and can resume it across sessions.
+The [Train QorGPT workflow](.github/workflows/train.yml) supports Kaggle T4 ×2 (default) and experimental TPU v5e-8 training. GitHub Actions monitors the job and can resume it across sessions.
 
 1. In your fork, add a GitHub Actions secret named `KAGGLE_JSON`. Use the contents of your Kaggle API credentials file with the `username` and `key` fields.
 2. Open **Actions → Train QorGPT → Run workflow**. Choose `Luna`, set a version and keep `command=start` and `mode=smoke`.
 3. Check the logs and download the resulting artifact. When you are ready for a full run, choose `mode=full` and review the release type.
 
-For authenticated Hugging Face downloads, add a read-only `HF_TOKEN` to **Kaggle Secrets** and grant access to each training kernel (`-a` and `-b`). If you run standalone benchmarks, attach it to `-bench` too. A GitHub Actions secret alone won't reach Kaggle. Each new kernel session checks access before launching workers. Missing or rejected tokens still allow public downloads at anonymous rate limits.
+**Moving a run from GPU to TPU**
+
+Wait for the previous Kaggle Output to finish saving and for the old workflow to stop. Keep the same model, version and mode. Select `command=start`, `accelerator=tpu`, `previous=gpu` and set `session` to the **next** session number. Leave `token` empty. For example, session 3 reads GPU output `-b` and writes `-tpu-a`. Later sessions follow the selected accelerator automatically. See [checkpoint recovery](docs/training.md#переход-с-gpu-на-tpu).
+
+For authenticated Hugging Face downloads, add a read-only `HF_TOKEN` to **Kaggle Secrets** and grant access to each training kernel (`-a` and `-b`, or `-tpu-a` and `-tpu-b`). If you run standalone benchmarks, attach it to `-bench` too. A GitHub Actions secret alone won't reach Kaggle. Each new kernel session checks access before launching workers. Missing or rejected tokens still allow public downloads at anonymous rate limits.
 
 > [!IMPORTANT]
 > A successful full training run publishes a GitHub release. The default is a prerelease.

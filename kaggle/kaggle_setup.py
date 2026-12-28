@@ -100,17 +100,53 @@ def restore_previous():
         shutil.copytree(found[-1].parent, w, dirs_exist_ok=True)
 
 
+def require_checkpoint():
+    """A continuation must never fall back to a fresh tokenizer or random weights."""
+    from qorgpt.checkpoint import verify
+    w = work_dir()
+    if not all((w / "tokenizer" / f).is_file() for f in ("tokenizer.model", "tokenizer_config.json")):
+        raise RuntimeError("В Output предыдущей сессии нет tokenizer.model. Проверьте session и previous.")
+    pre = w / "checkpoints/pretraining"
+    if verify(pre / "final.pt"):
+        return
+    if not any(verify(pre / name) for name in ("last.pt", "last.prev.pt")):
+        raise RuntimeError("В Output нет целого checkpoint pretraining. Запуск с нуля отменён.")
+    if not (w / "data/pretrain/summary.json").is_file():
+        raise RuntimeError("Не найден подготовленный корпус предыдущей сессии.")
+
+
 def run_script(name, *args):
     subprocess.run([sys.executable, str(ROOT / "scripts" / name), *args], check=True, cwd=ROOT)
     (work_dir() / "qorgpt_work.marker").touch()
 
 
-def train(stage, session_hours=11.0):
+def benchmark_before_deadline(session_hours):
+    """CPU benchmarks must leave time for Kaggle to persist TPU outputs."""
+    left = session_hours * 3600 - (time.time() - SESSION_START)
+    if left > 0:
+        try:
+            subprocess.run([sys.executable, str(ROOT / "scripts/benchmark.py")],
+                           check=True, cwd=ROOT, timeout=left)
+            return
+        except subprocess.TimeoutExpired:
+            pass
+    message = "TPU session deadline reached. Run command=benchmark on GPU after publication."
+    print(message, flush=True)
+    (work_dir() / "dist/benchmarks.json").write_text(json.dumps({"error": message}))
+
+
+def train(stage, session_hours=11.0, accelerator="gpu"):
     """torchrun на всех GPU; OOM -> micro_batch/2; сбой DDP -> одна GPU."""
     w = work_dir()
     (w / "qorgpt_work.marker").touch()
     script = ROOT / "scripts" / ("pretrain.py" if stage == "pretraining" else "sft.py")
-    gpus, micro = gpu_count(), 8
+    if accelerator == "tpu":
+        script = ROOT / "scripts/train_tpu.py"
+        gpus, micro = 0, 2
+    elif accelerator == "gpu":
+        gpus, micro = gpu_count(), 8
+    else:
+        raise ValueError(f"Unknown accelerator: {accelerator}")
     while True:
         left = session_hours * 3600 - (time.time() - SESSION_START)
         if left < 300:
@@ -121,6 +157,8 @@ def train(stage, session_hours=11.0):
         if gpus > 1:
             cmd += ["-m", "torch.distributed.run", "--standalone", f"--nproc_per_node={gpus}"]
         cmd += [str(script), "--max-seconds", str(left), "--micro-batch", str(micro)]
+        if accelerator == "tpu":
+            cmd += ["--stage", stage]
         proc = subprocess.Popen(cmd, cwd=ROOT)
         try:
             code = proc.wait()

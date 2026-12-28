@@ -7,7 +7,9 @@ on:
       release_type: {description: "Тип публикации", type: choice, options: [prerelease, release], default: prerelease}
       mode: {description: "smoke = проверка, full = обучение", type: choice, options: [smoke, full], default: smoke}
       command: {description: "start = обучить, benchmark = перемерить релиз", type: choice, options: [start, watch, benchmark, benchmark-watch], default: start}
-      session: {description: "не менять", default: "1"}
+      accelerator: {description: "Ускоритель обучения", type: choice, options: [gpu, tpu], default: gpu}
+      previous: {description: "Где сохранён предыдущий Output (сессия > 1)", type: choice, options: [gpu, tpu], default: gpu}
+      session: {description: "Номер новой сессии (1 = начать с нуля)", default: "1"}
       token: {description: "не менять", default: ""}
 permissions:
   contents: write   # релиз
@@ -23,6 +25,8 @@ jobs:
       QORGPT_MODEL_NAME: ${{ inputs.model }}
       QORGPT_MODEL_VERSION: ${{ inputs.version }}
       QORGPT_RELEASE_TYPE: ${{ inputs.release_type }}
+      ACCELERATOR: ${{ inputs.accelerator || 'gpu' }}
+      PREVIOUS: ${{ inputs.previous || 'gpu' }}
       MODE: ${{ inputs.mode }}
       SESSION: ${{ inputs.session }}
       RUN_TOKEN: ${{ inputs.token || format('run{0}', github.run_id) }}
@@ -30,25 +34,25 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.11"}
-      - run: pip install -q "kaggle>=1.7" pyyaml requests
+      - run: pip install -q "kaggle>=2.2.6" pyyaml requests
       - name: Kaggle
         id: kaggle
         env:
           KAGGLE_JSON: ${{ secrets.KAGGLE_JSON }}
           COMMAND: ${{ inputs.command }}
-        run: python scripts/kaggle_remote.py "$COMMAND" --mode "$MODE" --session "$SESSION" --token "$RUN_TOKEN"
+        run: python scripts/kaggle_remote.py "$COMMAND" --mode "$MODE" --accelerator "$ACCELERATOR" --previous "$PREVIOUS" --session "$SESSION" --token "$RUN_TOKEN"
       - name: Ждать дальше
         if: steps.kaggle.outputs.state == 'waiting'
         env:
           GH_TOKEN: ${{ github.token }}
           NEXT: ${{ startsWith(inputs.command, 'benchmark') && 'benchmark-watch' || 'watch' }}
-        run: gh workflow run train.yml --ref "$GITHUB_REF_NAME" -f model="$QORGPT_MODEL_NAME" -f version="$QORGPT_MODEL_VERSION" -f release_type="$QORGPT_RELEASE_TYPE" -f mode="$MODE" -f command="$NEXT" -f session="$SESSION" -f token="$RUN_TOKEN"
+        run: gh workflow run train.yml --ref "$GITHUB_REF_NAME" -f model="$QORGPT_MODEL_NAME" -f version="$QORGPT_MODEL_VERSION" -f release_type="$QORGPT_RELEASE_TYPE" -f mode="$MODE" -f accelerator="$ACCELERATOR" -f previous="$PREVIOUS" -f command="$NEXT" -f session="$SESSION" -f token="$RUN_TOKEN"
       - name: Следующая сессия Kaggle
         if: steps.kaggle.outputs.state == 'continue'
         env: {GH_TOKEN: "${{ github.token }}"}
         run: |
           if [ "$SESSION" -ge 10 ]; then echo "10 сессий без завершения: проверьте логи Kaggle"; exit 1; fi
-          gh workflow run train.yml --ref "$GITHUB_REF_NAME" -f model="$QORGPT_MODEL_NAME" -f version="$QORGPT_MODEL_VERSION" -f release_type="$QORGPT_RELEASE_TYPE" -f mode="$MODE" -f command=start -f session=$((SESSION+1)) -f token="$RUN_TOKEN"
+          gh workflow run train.yml --ref "$GITHUB_REF_NAME" -f model="$QORGPT_MODEL_NAME" -f version="$QORGPT_MODEL_VERSION" -f release_type="$QORGPT_RELEASE_TYPE" -f mode="$MODE" -f accelerator="$ACCELERATOR" -f previous="$ACCELERATOR" -f command=start -f session=$((SESSION+1)) -f token="$RUN_TOKEN"
       - uses: actions/upload-artifact@v4
         if: steps.kaggle.outputs.state == 'done' && !startsWith(inputs.command, 'benchmark')
         with: {name: "${{ inputs.model }}-${{ inputs.version }}-dist", path: work/dist}
