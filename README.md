@@ -117,7 +117,13 @@ The [Train QorGPT workflow](.github/workflows/train.yml) supports Kaggle T4 ×2 
 
 Wait for the previous Kaggle Output to finish saving and for the old workflow to stop. Keep the same model, version and mode. Select `command=start`, `accelerator=tpu`, `previous=gpu` and set `session` to the **next** session number. Leave `token` empty. For example, session 3 reads GPU output `-b` and writes `-tpu-a`. Later sessions follow the selected accelerator automatically. See [checkpoint recovery](docs/training.md#переход-с-gpu-на-tpu).
 
-For authenticated Hugging Face downloads, add a read-only `HF_TOKEN` to **Kaggle Secrets** and grant access to each training kernel (`-a` and `-b`, or `-tpu-a` and `-tpu-b`). If you run standalone benchmarks, attach it to `-bench` too. A GitHub Actions secret alone won't reach Kaggle. Each new kernel session checks access before launching workers. Missing or rejected tokens still allow public downloads at anonymous rate limits.
+**Hugging Face authentication**
+
+Add a read-only `HF_TOKEN` under **Settings → Secrets and variables → Actions**. The next `start` or `benchmark` run automatically requests that token for its private Kaggle kernel. This also applies to GPU and TPU continuations. Leave the workflow's `token` input empty. It identifies the run and is visible in the notebook.
+
+The kernel generates an in-memory key pair. Actions reads the public key from that specific kernel version's live log and uses PyNaCl to encrypt the token. A temporary private Kaggle dataset named `qorgpt-handoff-…` carries only the encrypted file. Actions requests deletion after receipt or timeout. If the workflow is cancelled or cleanup fails, the encrypted dataset may remain in your account.
+
+This requires live Kaggle logs and permission to create, attach and delete private datasets. If the transfer is unavailable, the kernel checks **Kaggle Secrets** for `HF_TOKEN` and falls back to public downloads if necessary. Look for `HF Hub: авторизация подтверждена.` in the Kaggle log. The Actions receipt alone only confirms delivery.
 
 > [!IMPORTANT]
 > A successful full training run publishes a GitHub release. The default is a prerelease.

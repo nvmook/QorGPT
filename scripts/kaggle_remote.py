@@ -6,6 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from qorgpt.utils import model_id, model_info  # noqa: E402
+from qorgpt import hf_transfer  # noqa: E402
 
 TPU_SHAPE = "TpuV5E8"
 CODE_DIRS = ("qorgpt", "scripts", "configs", "kaggle", "data", "requirements.txt", "requirements-bench.txt")
@@ -32,6 +33,7 @@ try:
                               "torch==2.9.0+cpu"], check=True)
         subprocess.run(pip + ["torch_xla[tpu]==2.9.0"], check=True)
     subprocess.run(pip + ["-r", str(CODE / "requirements.txt")], check=True)
+    ks.receive_hf_token(__HF_HANDLE__)
     ks.setup_hf_auth()
     ks.restore_previous()
     if RESUME:
@@ -78,6 +80,7 @@ try:
     subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-r", str(CODE / "requirements.txt")], check=True)
     sys.path[:0] = [str(CODE), str(CODE / "kaggle")]
     import kaggle_setup as ks
+    ks.receive_hf_token(__HF_HANDLE__)
     ks.setup_hf_auth()
     subprocess.run([sys.executable, str(CODE / "scripts/benchmark.py"), "--model", str(FILES / MODEL_FILE),
                     "--tokenizer", str(FILES / "tokenizer.model")], check=True)
@@ -117,7 +120,7 @@ def bench_slug():
     return f"{model_id().replace('.', '-')}-bench"
 
 
-def build_kernel(folder, user, mode, session, token, repo=None, accelerator="gpu", previous="gpu"):
+def build_kernel(folder, user, mode, session, token, repo=None, accelerator="gpu", previous="gpu", hf_handle=None):
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         for name in CODE_DIRS:
@@ -128,6 +131,7 @@ def build_kernel(folder, user, mode, session, token, repo=None, accelerator="gpu
     base = f"https://github.com/{repo}/releases/download/{name_.lower()}-v{version}/"
     template = BENCH_KERNEL if repo else KERNEL
     code = (template.replace("__BASE__", repr(base)).replace("__MODEL__", repr(f"{model_id()}.pt"))
+            .replace("__HF_HANDLE__", repr(hf_handle))
             .replace("__ACCELERATOR__", repr(accelerator)).replace("__RESUME__", str(session > 1))
             .replace("__TOKEN__", repr(token)).replace("__SMOKE__", str(mode == "smoke"))
             .replace("__NAME__", repr(model_info()[0])).replace("__VERSION__", repr(model_info()[1]))
@@ -161,20 +165,36 @@ def main():
     a = ap.parse_args()
     if a.session < 1:
         ap.error("session must be positive")
+    # Keep the secret out of the Kaggle CLI environment and generated code.
+    hf_token = os.environ.pop("HF_TOKEN", "").strip()
     user = credentials()
     bench = a.command.startswith("benchmark")
     ref = f"{user}/{bench_slug() if bench else slug(a.mode, a.session, a.accelerator)}"
+    deadline = time.time() + a.hours * 3600
     if a.command in ("start", "benchmark"):
+        handle = hf_transfer.new_handle(user) if hf_token else None
         folder = Path("kernel")
         build_kernel(folder, user, a.mode, a.session, a.token,
-                     os.environ["GITHUB_REPOSITORY"] if bench else None, a.accelerator, a.previous)
+                     os.environ["GITHUB_REPOSITORY"] if bench else None, a.accelerator, a.previous, hf_handle=handle)
         flags = ["--accelerator", TPU_SHAPE] if not bench and a.accelerator == "tpu" else []
         code, text = kaggle("kernels", "push", "-p", str(folder), *flags)
         print(text)
         if code or re.search(r"error|not valid", text, re.I):
             raise SystemExit("Kaggle не принял kernel")
-        time.sleep(180)  # чтобы status не показал прошлую версию
-    deadline = time.time() + a.hours * 3600
+        pushed = time.monotonic()
+        if handle:
+            try:
+                sent = hf_transfer.send(handle, ref, text, hf_token, kaggle,
+                                        pushed + max(0, deadline - time.time() - 300))
+            except Exception:
+                sent = False  # keep monitoring the already-started kernel
+            finally:
+                del hf_token
+            if sent:
+                print("HF Hub: Kaggle получил HF_TOKEN. Статус авторизации в логе Kaggle.", flush=True)
+            else:
+                print("HF Hub: передача не подтверждена. Проверьте лог авторизации в Kaggle.", flush=True)
+        time.sleep(max(0, 180 - (time.monotonic() - pushed)))  # дождаться обновления status
     failures = 0
     while True:
         code, text = kaggle("kernels", "status", ref)

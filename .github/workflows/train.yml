@@ -10,7 +10,7 @@ on:
       accelerator: {description: "Ускоритель обучения", type: choice, options: [gpu, tpu], default: gpu}
       previous: {description: "Где сохранён предыдущий Output (сессия > 1)", type: choice, options: [gpu, tpu], default: gpu}
       session: {description: "Номер новой сессии (1 = начать с нуля)", default: "1"}
-      token: {description: "не менять", default: ""}
+      token: {description: "ID запуска, оставить пустым. Не вводите HF_TOKEN", default: ""}
 permissions:
   contents: write   # релиз
   actions: write    # продолжение самого себя
@@ -34,11 +34,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.11"}
-      - run: pip install -q "kaggle>=2.2.6" pyyaml requests
+      - run: pip install -q "kaggle==2.2.6" pyyaml requests "PyNaCl>=1.5,<2"
       - name: Kaggle
         id: kaggle
         env:
           KAGGLE_JSON: ${{ secrets.KAGGLE_JSON }}
+          HF_TOKEN: ${{ (inputs.command == 'start' || inputs.command == 'benchmark') && secrets.HF_TOKEN || '' }}
           COMMAND: ${{ inputs.command }}
         run: python scripts/kaggle_remote.py "$COMMAND" --mode "$MODE" --accelerator "$ACCELERATOR" --previous "$PREVIOUS" --session "$SESSION" --token "$RUN_TOKEN"
       - name: Ждать дальше

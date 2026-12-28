@@ -26,6 +26,18 @@ def secret(name, prompt=None):
     return value
 
 
+def receive_hf_token(handle):
+    if not handle:
+        return
+    from qorgpt.hf_transfer import receive
+    try:
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q",
+                        "PyNaCl>=1.5,<2", "kagglehub>=0.3.12"], check=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        print("HF Hub: проверяю доступные библиотеки для передачи токена.", flush=True)
+    receive(handle)
+
+
 def setup_hf_auth():
     """Load credentials inside Kaggle before starting any dataset workers."""
     token = (secret("HF_TOKEN") or "").strip()
@@ -115,8 +127,16 @@ def require_checkpoint():
         raise RuntimeError("Не найден подготовленный корпус предыдущей сессии.")
 
 
+def worker_env(script):
+    env = os.environ.copy()
+    if script not in ("train_tokenizer.py", "prepare_data.py", "benchmark.py"):
+        env.pop("HF_TOKEN", None)
+    return env
+
+
 def run_script(name, *args):
-    subprocess.run([sys.executable, str(ROOT / "scripts" / name), *args], check=True, cwd=ROOT)
+    subprocess.run([sys.executable, str(ROOT / "scripts" / name), *args], check=True, cwd=ROOT,
+                   env=worker_env(name))
     (work_dir() / "qorgpt_work.marker").touch()
 
 
@@ -159,7 +179,7 @@ def train(stage, session_hours=11.0, accelerator="gpu"):
         cmd += [str(script), "--max-seconds", str(left), "--micro-batch", str(micro)]
         if accelerator == "tpu":
             cmd += ["--stage", stage]
-        proc = subprocess.Popen(cmd, cwd=ROOT)
+        proc = subprocess.Popen(cmd, cwd=ROOT, env=worker_env(script.name))
         try:
             code = proc.wait()
         except KeyboardInterrupt:  # Stop в ноутбуке: даём сохранить checkpoint
