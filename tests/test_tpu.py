@@ -97,6 +97,15 @@ def test_kernel_handoff(tmp_path, monkeypatch):
         nxt = remote.build_kernel(tmp_path, "user", "full", 4, "tag", accelerator=target, previous="tpu")
         assert nxt["kernel_sources"] == [tpu["id"]]
 
+    colab_source = remote.build_kernel(tmp_path, "user", "full", 4, "tag", accelerator="tpu",
+                                       previous="tpu", previous_platform="colab",
+                                       resume_dataset="user/qorgpt-resume-test")
+    assert colab_source["kernel_sources"] == []
+    assert colab_source["dataset_sources"] == ["user/qorgpt-resume-test"]
+    generated = (tmp_path / "train.py").read_text()
+    compile(generated, "train.py", "exec")
+    assert "RESUME_DATASET = 'user/qorgpt-resume-test'" in generated
+
 
 def test_reject_missing_or_corrupt_resume(tmp_path, monkeypatch):
     from scripts import kaggle_remote
