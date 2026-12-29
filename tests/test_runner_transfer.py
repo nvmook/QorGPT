@@ -14,8 +14,9 @@ def test_provider_selector_rules():
     assert validate_selection("colab", "tpu", "v5e-1", "colab", 2, has_resume_bundle=True)
     with pytest.raises(ValueError, match="Kaggle TPU"):
         validate_selection("kaggle", "tpu", "v5e-1", "kaggle", 2)
-    with pytest.raises(ValueError, match="Colab selection"):
-        validate_selection("colab", "gpu", "v5e-1", "kaggle", 1)
+    assert validate_selection("colab", "gpu", "v5e-8", "kaggle", 3)
+    with pytest.raises(ValueError, match="Colab TPU"):
+        validate_selection("colab", "tpu", "v5e-8", "kaggle", 1)
     with pytest.raises(ValueError, match="resume artifact"):
         validate_selection("colab", "tpu", "v5e-1", "colab", 2)
 
