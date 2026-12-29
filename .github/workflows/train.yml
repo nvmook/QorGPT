@@ -2,18 +2,70 @@ name: Train QorGPT
 on:
   workflow_dispatch:
     inputs:
-      model: {description: "Модель", type: choice, options: [Luna, Terra, Sol, Astra], default: Luna}
-      version: {description: "Номер модели (0.1, 1, 1.1)", required: true, default: "0.1"}
-      release_type: {description: "Тип публикации", type: choice, options: [prerelease, release], default: prerelease}
-      mode: {description: "smoke = проверка, full = обучение", type: choice, options: [smoke, full], default: smoke}
-      command: {description: "start = обучить, benchmark = перемерить релиз", type: choice, options: [start, watch, benchmark, benchmark-watch], default: start}
-      accelerator: {description: "Ускоритель обучения", type: choice, options: [gpu, tpu], default: gpu}
-      previous: {description: "Где сохранён предыдущий Output (сессия > 1)", type: choice, options: [gpu, tpu], default: gpu}
-      session: {description: "Номер новой сессии (1 = начать с нуля)", default: "1"}
-      token: {description: "ID запуска, оставить пустым. Не вводите HF_TOKEN", default: ""}
+      model:
+        description: "Модель"
+        type: choice
+        options: [Luna, Terra, Sol, Astra]
+        default: Luna
+      version:
+        description: "Номер модели (0.1, 1, 1.1)"
+        required: true
+        default: "0.1"
+      release_type:
+        description: "Тип публикации"
+        type: choice
+        options: [prerelease, release]
+        default: prerelease
+      mode:
+        description: "smoke = проверка, full = обучение"
+        type: choice
+        options: [smoke, full]
+        default: smoke
+      platform:
+        description: "Где запускать новое обучение"
+        type: choice
+        options: [kaggle, colab]
+        default: kaggle
+      accelerator:
+        description: "Ускоритель (Colab в этой версии работает на TPU)"
+        type: choice
+        options: [gpu, tpu]
+        default: gpu
+      tpu_model:
+        description: "Размер TPU: v5e-8 только Kaggle, v5e-1 только Colab"
+        type: choice
+        options: [v5e-8, v5e-1]
+        default: v5e-8
+      previous_platform:
+        description: "Где был предыдущий запуск (для session > 1)"
+        type: choice
+        options: [kaggle, colab]
+        default: kaggle
+      previous:
+        description: "Ускоритель предыдущего Kaggle-запуска"
+        type: choice
+        options: [gpu, tpu]
+        default: gpu
+      session:
+        description: "Номер новой сессии (1 = начать с нуля)"
+        required: true
+        default: "1"
+      previous_run_id:
+        description: "Run ID из URL предыдущей Colab-сессии (нужен, если previous_platform=colab)"
+        required: false
+        default: ""
+      command:
+        description: "start = обучить, watch = ждать Kaggle kernel, benchmark = перемерить релиз"
+        type: choice
+        options: [start, watch, benchmark, benchmark-watch]
+        default: start
+      token:
+        description: "ID запуска, оставить пустым. Не вводите HF_TOKEN"
+        required: false
+        default: ""
 permissions:
-  contents: write   # релиз
-  actions: write    # продолжение самого себя
+  contents: write
+  actions: write
 concurrency:
   group: train-${{ inputs.model }}-${{ inputs.version }}
   cancel-in-progress: false
@@ -25,44 +77,163 @@ jobs:
       QORGPT_MODEL_NAME: ${{ inputs.model }}
       QORGPT_MODEL_VERSION: ${{ inputs.version }}
       QORGPT_RELEASE_TYPE: ${{ inputs.release_type }}
-      ACCELERATOR: ${{ inputs.accelerator || 'gpu' }}
-      PREVIOUS: ${{ inputs.previous || 'gpu' }}
+      PLATFORM: ${{ inputs.platform }}
+      ACCELERATOR: ${{ inputs.accelerator }}
+      TPU_MODEL: ${{ inputs.tpu_model }}
+      PREVIOUS_PLATFORM: ${{ inputs.previous_platform }}
+      PREVIOUS: ${{ inputs.previous }}
       MODE: ${{ inputs.mode }}
       SESSION: ${{ inputs.session }}
       RUN_TOKEN: ${{ inputs.token || format('run{0}', github.run_id) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: {python-version: "3.11"}
-      - run: pip install -q "kaggle==2.2.6" pyyaml requests "PyNaCl>=1.5,<2"
+        with:
+          python-version: "3.11"
+      - name: Validate provider and session selection
+        env:
+          PREVIOUS_RUN_ID: ${{ inputs.previous_run_id }}
+          COMMAND: ${{ inputs.command }}
+          RESUME_ENCRYPTION_KEY: ${{ secrets.RESUME_ENCRYPTION_KEY }}
+        run: |
+          python - <<'PY'
+          import os, sys
+          platform = os.environ['PLATFORM']
+          accelerator = os.environ['ACCELERATOR']
+          tpu = os.environ['TPU_MODEL']
+          session = int(os.environ['SESSION'])
+          previous_platform = os.environ['PREVIOUS_PLATFORM']
+          previous_run_id = os.environ['PREVIOUS_RUN_ID'].strip()
+          resume_key = os.environ.get('RESUME_ENCRYPTION_KEY', '')
+          command = os.environ['COMMAND']
+          errors = []
+          if session < 1:
+              errors.append('session должен быть >= 1')
+          if platform == 'kaggle' and accelerator == 'tpu' and tpu != 'v5e-8':
+              errors.append('Kaggle TPU: выберите v5e-8')
+          if platform == 'colab' and (accelerator != 'tpu' or tpu != 'v5e-1'):
+              errors.append('Colab: выберите accelerator=tpu и tpu_model=v5e-1')
+          if platform == 'colab' and command != 'start':
+              errors.append('Для Colab используйте command=start; продолжение создаёт новую сессию автоматически')
+          if session > 1 and previous_platform == 'colab' and not previous_run_id:
+              errors.append('Для предыдущей Colab-сессии укажите previous_run_id из GitHub Actions')
+          if (platform == 'colab' or (session > 1 and previous_platform == 'colab')) and len(resume_key) < 16:
+              errors.append('Добавьте GitHub Secret RESUME_ENCRYPTION_KEY (не менее 16 символов) для шифрования checkpoint artifact')
+          if errors:
+              print('\n'.join('::error::' + e for e in errors))
+              sys.exit(1)
+          PY
+      - name: Install Kaggle client
+        if: inputs.platform == 'kaggle' || (inputs.platform == 'colab' && inputs.session != '1' && inputs.previous_platform == 'kaggle')
+        run: pip install -q "kaggle==2.2.6" pyyaml requests "PyNaCl>=1.5,<2"
+      - name: Download previous Colab checkpoint bundle
+        if: inputs.session != '1' && inputs.previous_platform == 'colab'
+        uses: actions/download-artifact@v4
+        with:
+          name: qorgpt-resume
+          run-id: ${{ inputs.previous_run_id }}
+          github-token: ${{ github.token }}
+          path: previous_resume
+      - name: Install resume encryption dependency
+        if: inputs.platform == 'colab' || (inputs.session != '1' && inputs.previous_platform == 'colab')
+        run: pip install -q cryptography
+      - name: Decrypt previous Colab checkpoint bundle
+        if: inputs.session != '1' && inputs.previous_platform == 'colab'
+        env:
+          RESUME_ENCRYPTION_KEY: ${{ secrets.RESUME_ENCRYPTION_KEY }}
+        run: python scripts/resume_crypto.py decrypt previous_resume/qorgpt_resume.tar.gz.enc previous_resume/qorgpt_resume.tar.gz
       - name: Kaggle
         id: kaggle
+        if: inputs.platform == 'kaggle'
         env:
           KAGGLE_JSON: ${{ secrets.KAGGLE_JSON }}
           HF_TOKEN: ${{ (inputs.command == 'start' || inputs.command == 'benchmark') && secrets.HF_TOKEN || '' }}
           COMMAND: ${{ inputs.command }}
-        run: python scripts/kaggle_remote.py "$COMMAND" --mode "$MODE" --accelerator "$ACCELERATOR" --previous "$PREVIOUS" --session "$SESSION" --token "$RUN_TOKEN"
-      - name: Ждать дальше
+        run: |
+          RESUME_ARGS=()
+          if [ "$SESSION" -gt 1 ] && [ "$PREVIOUS_PLATFORM" = "colab" ]; then
+            RESUME_ARGS+=(--resume-bundle "previous_resume/qorgpt_resume.tar.gz")
+          fi
+          python scripts/kaggle_remote.py "$COMMAND" --platform kaggle --tpu-model "$TPU_MODEL" \
+            --mode "$MODE" --accelerator "$ACCELERATOR" --previous "$PREVIOUS" \
+            --previous-platform "$PREVIOUS_PLATFORM" --session "$SESSION" --token "$RUN_TOKEN" "${RESUME_ARGS[@]}"
+      - name: Colab TPU v5e-1
+        id: colab
+        if: inputs.platform == 'colab'
+        env:
+          COLAB_ADC_JSON: ${{ secrets.COLAB_ADC_JSON }}
+          KAGGLE_JSON: ${{ secrets.KAGGLE_JSON }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          RESUME_ARGS=()
+          if [ "$SESSION" -gt 1 ] && [ "$PREVIOUS_PLATFORM" = "colab" ]; then
+            RESUME_ARGS+=(--resume-bundle "previous_resume/qorgpt_resume.tar.gz")
+          fi
+          python scripts/colab_remote.py --mode "$MODE" --session "$SESSION" \
+            --previous-platform "$PREVIOUS_PLATFORM" --previous "$PREVIOUS" \
+            --tpu-model "$TPU_MODEL" --token "$RUN_TOKEN" "${RESUME_ARGS[@]}"
+      - name: Encrypt portable Colab checkpoint
+        if: steps.colab.outputs.state == 'continue' || steps.colab.outputs.state == 'done'
+        env:
+          RESUME_ENCRYPTION_KEY: ${{ secrets.RESUME_ENCRYPTION_KEY }}
+        run: python scripts/resume_crypto.py encrypt work/resume_bundle/qorgpt_resume.tar.gz work/resume_bundle/qorgpt_resume.tar.gz.enc
+      - name: Upload encrypted Colab resume checkpoint
+        if: steps.colab.outputs.state == 'continue' || steps.colab.outputs.state == 'done'
+        uses: actions/upload-artifact@v4
+        with:
+          name: qorgpt-resume
+          path: work/resume_bundle/qorgpt_resume.tar.gz.enc
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+      - name: Wait for current Kaggle kernel
         if: steps.kaggle.outputs.state == 'waiting'
         env:
           GH_TOKEN: ${{ github.token }}
           NEXT: ${{ startsWith(inputs.command, 'benchmark') && 'benchmark-watch' || 'watch' }}
-        run: gh workflow run train.yml --ref "$GITHUB_REF_NAME" -f model="$QORGPT_MODEL_NAME" -f version="$QORGPT_MODEL_VERSION" -f release_type="$QORGPT_RELEASE_TYPE" -f mode="$MODE" -f accelerator="$ACCELERATOR" -f previous="$PREVIOUS" -f command="$NEXT" -f session="$SESSION" -f token="$RUN_TOKEN"
-      - name: Следующая сессия Kaggle
+        run: |
+          gh workflow run train.yml --ref "$GITHUB_REF_NAME" \
+            -f model="$QORGPT_MODEL_NAME" -f version="$QORGPT_MODEL_VERSION" \
+            -f release_type="$QORGPT_RELEASE_TYPE" -f mode="$MODE" \
+            -f platform=kaggle -f accelerator="$ACCELERATOR" -f tpu_model="$TPU_MODEL" \
+            -f previous_platform="$PREVIOUS_PLATFORM" -f previous="$PREVIOUS" \
+            -f command="$NEXT" -f session="$SESSION" -f token="$RUN_TOKEN"
+      - name: Start next Kaggle session
         if: steps.kaggle.outputs.state == 'continue'
-        env: {GH_TOKEN: "${{ github.token }}"}
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$SESSION" -ge 10 ]; then echo "10 сессий без завершения: проверьте логи Kaggle"; exit 1; fi
-          gh workflow run train.yml --ref "$GITHUB_REF_NAME" -f model="$QORGPT_MODEL_NAME" -f version="$QORGPT_MODEL_VERSION" -f release_type="$QORGPT_RELEASE_TYPE" -f mode="$MODE" -f accelerator="$ACCELERATOR" -f previous="$ACCELERATOR" -f command=start -f session=$((SESSION+1)) -f token="$RUN_TOKEN"
-      - uses: actions/upload-artifact@v4
-        if: steps.kaggle.outputs.state == 'done' && !startsWith(inputs.command, 'benchmark')
-        with: {name: "${{ inputs.model }}-${{ inputs.version }}-dist", path: work/dist}
+          gh workflow run train.yml --ref "$GITHUB_REF_NAME" \
+            -f model="$QORGPT_MODEL_NAME" -f version="$QORGPT_MODEL_VERSION" \
+            -f release_type="$QORGPT_RELEASE_TYPE" -f mode="$MODE" \
+            -f platform=kaggle -f accelerator="$ACCELERATOR" -f tpu_model=v5e-8 \
+            -f previous_platform=kaggle -f previous="$ACCELERATOR" \
+            -f command=start -f session=$((SESSION+1)) -f token="$RUN_TOKEN"
+      - name: Start next Colab session
+        if: steps.colab.outputs.state == 'continue'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$SESSION" -ge 10 ]; then echo "10 Colab-сессий без завершения: проверьте логи"; exit 1; fi
+          gh workflow run train.yml --ref "$GITHUB_REF_NAME" \
+            -f model="$QORGPT_MODEL_NAME" -f version="$QORGPT_MODEL_VERSION" \
+            -f release_type="$QORGPT_RELEASE_TYPE" -f mode="$MODE" \
+            -f platform=colab -f accelerator=tpu -f tpu_model=v5e-1 \
+            -f previous_platform=colab -f previous=tpu -f previous_run_id="$GITHUB_RUN_ID" \
+            -f command=start -f session=$((SESSION+1)) -f token="$RUN_TOKEN"
+      - name: Upload distribution artifact
+        if: (steps.kaggle.outputs.state == 'done' || steps.colab.outputs.state == 'done') && !startsWith(inputs.command, 'benchmark')
+        uses: actions/upload-artifact@v4
+        with:
+          name: "${{ inputs.model }}-${{ inputs.version }}-dist"
+          path: work/dist
       - name: Release
-        if: steps.kaggle.outputs.state == 'done' && inputs.mode == 'full' && !startsWith(inputs.command, 'benchmark')
+        if: (steps.kaggle.outputs.state == 'done' || steps.colab.outputs.state == 'done') && inputs.mode == 'full' && !startsWith(inputs.command, 'benchmark')
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python scripts/publish_release.py --repo "$GITHUB_REPOSITORY"
-      - name: Обновить бенчмарки в релизе
+      - name: Update release benchmarks
         if: steps.kaggle.outputs.state == 'done' && startsWith(inputs.command, 'benchmark')
         env:
           GITHUB_TOKEN: ${{ github.token }}
