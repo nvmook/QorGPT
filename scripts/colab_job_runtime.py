@@ -19,7 +19,14 @@ RESULT_PATH = Path("/content/qorgpt_result.json")
 
 def run(cmd, **kwargs):
     print("+", " ".join(map(str, cmd)), flush=True)
-    subprocess.run(list(map(str, cmd)), check=True, **kwargs)
+    # Ядро Colab не показывает вывод дочернего процесса сам: читаем и печатаем построчно.
+    env = dict(os.environ, PYTHONUNBUFFERED="1")
+    with subprocess.Popen(list(map(str, cmd)), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, errors="replace", env=env, **kwargs) as proc:
+        for line in proc.stdout:
+            print(line, end="", flush=True)
+    if proc.returncode:
+        raise subprocess.CalledProcessError(proc.returncode, proc.args)
 
 
 def main():
