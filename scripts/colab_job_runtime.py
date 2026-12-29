@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Remote entry point executed inside a Colab TPU v5e-1 runtime."""
+"""Remote entry point executed inside a Colab GPU (T4) or TPU v5e-1 runtime."""
 import json
 import os
 import shutil
@@ -28,12 +28,18 @@ def main():
     started = time.monotonic()
     work = WORK_ROOT / ("luna_smoke" if cfg["mode"] == "smoke" else "luna")
     code = WORK_ROOT / "QorGPT"
+    gpu = cfg.get("accelerator", "tpu") == "gpu"
     try:
-        # TorchTPU's official install pairs CPU PyTorch with the TPU backend.
-        run([sys.executable, "-m", "pip", "install", "-q", "torch",
-             "--index-url", "https://download.pytorch.org/whl/cpu"])
-        run([sys.executable, "-m", "pip", "install", "-q", "torch_tpu",
-             "--extra-index-url", "https://download.pytorch.org/whl/cpu"])
+        if gpu:
+            # CUDA-сборка torch уже есть в образе Colab; без GPU не учим на CPU.
+            run([sys.executable, "-c", "import torch; assert torch.cuda.is_available(), 'нет GPU'; "
+                 "print(torch.cuda.get_device_name(0))"])
+        else:
+            # TorchTPU's official install pairs CPU PyTorch with the TPU backend.
+            run([sys.executable, "-m", "pip", "install", "-q", "torch",
+                 "--index-url", "https://download.pytorch.org/whl/cpu"])
+            run([sys.executable, "-m", "pip", "install", "-q", "torch_tpu",
+                 "--extra-index-url", "https://download.pytorch.org/whl/cpu"])
         run([sys.executable, "-m", "pip", "install", "-q", "-r", "/content/requirements-colab.txt"])
 
         if code.exists():
@@ -76,6 +82,15 @@ def main():
         if not (work / "data" / "pretrain" / "summary.json").exists():
             script("prepare_data.py", "--stage", "pretraining")
 
+        def train(stage, seconds):
+            if gpu:
+                # micro_batch берётся из config (8), как на Kaggle T4.
+                script("pretrain.py" if stage == "pretraining" else "sft.py",
+                       "--max-seconds", int(seconds))
+            else:
+                script("train_tpu_colab.py", "--stage", stage, "--max-seconds", int(seconds),
+                       "--micro-batch", int(cfg.get("micro_batch", 2)))
+
         # One Colab allocation gets a bounded work window so Actions can collect
         # its checkpoint bundle before the job timeout.
         budget = float(cfg.get("session_hours", 4.6)) * 3600
@@ -83,8 +98,7 @@ def main():
         if not (work / "checkpoints" / "pretraining" / "final.pt").exists():
             if left < 300:
                 raise RuntimeError("Not enough runtime remains to start pretraining safely")
-            script("train_tpu_colab.py", "--stage", "pretraining", "--max-seconds", int(left),
-                   "--micro-batch", int(cfg.get("micro_batch", 2)))
+            train("pretraining", left)
         from qorgpt.utils import read_json
         state = read_json(work / "status.json", {}) or {}
         pre_done = (work / "checkpoints" / "pretraining" / "final.pt").exists() and state.get("state") == "completed"
@@ -97,8 +111,7 @@ def main():
                 script("prepare_data.py", "--stage", "sft")
             left = max(0, budget - (time.monotonic() - started))
             if not (work / "checkpoints" / "sft" / "final.pt").exists() and left >= 300:
-                script("train_tpu_colab.py", "--stage", "sft", "--max-seconds", int(left),
-                       "--micro-batch", int(cfg.get("micro_batch", 2)))
+                train("sft", left)
             state = read_json(work / "status.json", {}) or {}
             sft_done = (work / "checkpoints" / "sft" / "final.pt").exists()
             if sft_done:
