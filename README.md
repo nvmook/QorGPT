@@ -105,28 +105,47 @@ The [SFT configuration](configs/sft.yaml) uses each accepted local example once 
 
 </details>
 
-## Kaggle
+## Kaggle / Google Colab
 
-The [Train QorGPT workflow](.github/workflows/train.yml) supports Kaggle T4 ×2 (default) and experimental TPU v5e-8 training. GitHub Actions monitors the job and can resume it across sessions.
+The [Train QorGPT workflow](.github/workflows/train.yml) can launch Kaggle GPU/TPU jobs or Google Colab TPU v5e-1 jobs. The TPU selector is constrained by provider: **Kaggle uses v5e-8**, **Colab uses v5e-1**. The previous-run provider is selected separately so a checkpoint can move between platforms.
 
-1. In your fork, add a GitHub Actions secret named `KAGGLE_JSON`. Use the contents of your Kaggle API credentials file with the `username` and `key` fields.
-2. Open **Actions → Train QorGPT → Run workflow**. Choose `Luna`, set a version and keep `command=start` and `mode=smoke`.
-3. Check the logs and download the resulting artifact. When you are ready for a full run, choose `mode=full` and review the release type.
+1. Add `KAGGLE_JSON` in **Settings → Secrets and variables → Actions** for Kaggle runs and Kaggle ↔ Colab transfers.
+2. For Colab, add `COLAB_ADC_JSON` (Google Application Default Credentials) and `RESUME_ENCRYPTION_KEY` (one permanent random key, at least 16 characters). Generate the encryption key once with `python -c "import secrets; print(secrets.token_urlsafe(32))"`; save it only as a GitHub Secret and do not rotate it while old Colab artifacts are still needed.
+3. Open **Actions → Train QorGPT → Run workflow**. Choose the current `platform`, `accelerator`, `tpu_model`, `previous_platform`, previous Kaggle `previous` accelerator, and the next `session` number.
 
-**Moving a run from GPU to TPU**
+**Example: continue after Kaggle GPU session 2 on Colab TPU session 3**
 
-Wait for the previous Kaggle Output to finish saving and for the old workflow to stop. Keep the same model, version and mode. Select `command=start`, `accelerator=tpu`, `previous=gpu` and set `session` to the **next** session number. Leave `token` empty. For example, session 3 reads GPU output `-b` and writes `-tpu-a`. Later sessions follow the selected accelerator automatically. See [checkpoint recovery](docs/training.md#переход-с-gpu-на-tpu).
+| Workflow input | Value |
+| --- | --- |
+| `platform` | `colab` |
+| `accelerator` | `tpu` |
+| `tpu_model` | `v5e-1` |
+| `previous_platform` | `kaggle` |
+| `previous` | `gpu` |
+| `session` | `3` |
+| `previous_run_id` | leave empty |
+| `command` | `start` |
+| `mode` | same as the previous run (`full` for full training) |
+
+Keep the same model, version and `mode` as the source run: the Kaggle kernel name is derived from those values. For a previous Colab run, choose `previous_platform=colab` and paste that run's GitHub Actions Run ID into `previous_run_id`. Colab checkpoints are AES-GCM encrypted before they are stored as GitHub Actions artifacts. Colab-to-Kaggle handoffs use a private-by-default Kaggle Dataset; Kaggle-to-Colab handoffs fetch the prior Kaggle kernel Output through `KAGGLE_JSON`.
+
+**Google Colab authentication**
+
+Create Application Default Credentials with the Colab scope and store the contents of `~/.config/gcloud/application_default_credentials.json` in `COLAB_ADC_JSON`:
+
+```bash
+gcloud auth application-default login \
+  --scopes=openid,https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/colaboratory
+```
+
+Colab TPU allocation still depends on the account's available access/quota. A workflow selection requests v5e-1 but cannot guarantee that Google will allocate it. The Colab TorchTPU backend is covered by local unit tests only; validate the first run with a small `mode=smoke` job before starting a full training chain. The checkpoint archive is returned when the remote session exits normally; an unexpected runtime loss before download can discard that session's newest local checkpoint.
 
 **Hugging Face authentication**
 
-Add a read-only `HF_TOKEN` under **Settings → Secrets and variables → Actions**. The next `start` or `benchmark` run automatically requests that token for its private Kaggle kernel. This also applies to GPU and TPU continuations. Leave the workflow's `token` input empty. It identifies the run and is visible in the notebook.
-
-The kernel generates an in-memory key pair. Actions reads the public key from that specific kernel version's live log and uses PyNaCl to encrypt the token. A temporary private Kaggle dataset named `qorgpt-handoff-…` carries only the encrypted file. Actions requests deletion after receipt or timeout. If the workflow is cancelled or cleanup fails, the encrypted dataset may remain in your account.
-
-This requires live Kaggle logs and permission to create, attach and delete private datasets. If the transfer is unavailable, the kernel checks **Kaggle Secrets** for `HF_TOKEN` and falls back to public downloads if necessary. Look for `HF Hub: авторизация подтверждена.` in the Kaggle log. The Actions receipt alone only confirms delivery.
+Add a read-only `HF_TOKEN` under **Settings → Secrets and variables → Actions** if a dataset source requires it. Leave the workflow's `token` input empty; it identifies the run and is visible in the notebook.
 
 > [!IMPORTANT]
-> A successful full training run publishes a GitHub release. The default is a prerelease.
+> A successful full training run publishes a GitHub release. The default release type is a prerelease.
 
 Changing the model name or version only changes the output label. To change the architecture, edit the [Luna configuration](configs/luna_0.1.0.yaml) used by the [configuration loader](qorgpt/utils.py).
 
