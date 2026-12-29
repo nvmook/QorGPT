@@ -136,6 +136,10 @@ def test_workflow_start(tmp_path, monkeypatch, capsys, secret):
         assert args[:2] == ("kernels", "output")
         path = Path(args[-1])
         path.mkdir()
+        work = path / "luna"
+        work.mkdir()
+        (work / "qorgpt_work.marker").touch()
+        (work / "checkpoints").mkdir()
         (path / "result.json").write_text(json.dumps({"token": "run1", "complete": False, "error": None}))
         return 0, "downloaded"
 
