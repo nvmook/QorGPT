@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GitHub Actions driver for Google Colab TPU v5e-1 using google-colab-cli."""
+"""GitHub Actions driver for Google Colab (GPU T4 or TPU v5e-1) using google-colab-cli."""
 import argparse
 import json
 import os
@@ -99,6 +99,7 @@ def main():
     ap.add_argument("--session", type=int, required=True)
     ap.add_argument("--previous-platform", choices=("kaggle", "colab"), required=True)
     ap.add_argument("--previous", choices=("gpu", "tpu"), default="gpu")
+    ap.add_argument("--accelerator", choices=("gpu", "tpu"), default="tpu")
     ap.add_argument("--tpu-model", choices=("v5e-8", "v5e-1"), default="v5e-1")
     ap.add_argument("--resume-bundle", default="")
     ap.add_argument("--token", required=True)
@@ -107,7 +108,7 @@ def main():
     args = ap.parse_args()
     job_started = time.monotonic()
     try:
-        validate_selection("colab", "tpu", args.tpu_model, args.previous_platform,
+        validate_selection("colab", args.accelerator, args.tpu_model, args.previous_platform,
                            args.session, has_resume_bundle=bool(args.resume_bundle and Path(args.resume_bundle).is_file())
                            or args.previous_platform == "kaggle")
     except ValueError as exc:
@@ -138,6 +139,7 @@ def main():
         "model": model_info()[0],
         "version": model_info()[1],
         "mode": args.mode,
+        "accelerator": args.accelerator,
         "resume": args.session > 1,
         "session_hours": args.session_hours,
         "micro_batch": args.micro_batch,
@@ -150,13 +152,14 @@ def main():
     state = "error"
     remote_error = None
     try:
+        hardware = ["--gpu", "T4"] if args.accelerator == "gpu" else ["--tpu", "v5e1"]
         try:
-            call(["colab", "--auth=adc", "new", "-s", session_name, "--tpu", "v5e1"])
+            call(["colab", "--auth=adc", "new", "-s", session_name, *hardware])
         except subprocess.CalledProcessError:
             # Показываем, не осталась ли на сервере выделенная машина.
             call(["colab", "--auth=adc", "sessions"], check=False)
             raise SystemExit(
-                "Colab не выделил TPU v5e1. Проверьте список выше и Runtime -> Manage sessions "
+                f"Colab не выделил {hardware[1]}. Проверьте список выше и Runtime -> Manage sessions "
                 "в браузере (лишнюю машину остановите), затем перезапустите позже "
                 "или выберите platform=kaggle.")
         created = True
