@@ -20,6 +20,11 @@ from qorgpt.runners import validate_selection  # noqa: E402
 CODE_DIRS = ("qorgpt", "scripts", "configs", "data", "requirements-colab.txt")
 
 
+# GitHub Actions убивает job через 355 мин. 45 мин оставляем на скачивание,
+# шифрование и загрузку checkpoint.
+JOB_DEADLINE = (355 - 45) * 60
+
+
 def output(**values):
     with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a", encoding="utf-8") as f:
         for key, value in values.items():
@@ -100,6 +105,7 @@ def main():
     ap.add_argument("--session-hours", type=float, default=4.6)
     ap.add_argument("--micro-batch", type=int, default=2)
     args = ap.parse_args()
+    job_started = time.monotonic()
     try:
         validate_selection("colab", "tpu", args.tpu_model, args.previous_platform,
                            args.session, has_resume_bundle=bool(args.resume_bundle and Path(args.resume_bundle).is_file())
@@ -117,6 +123,13 @@ def main():
 
     configure_adc()
     call([sys.executable, "-m", "pip", "install", "-q", "google-colab-cli"])
+
+    # Выделение TPU может длиться дольше 120 с (таймаут HTTP по умолчанию).
+    # Повторы делает сам CLI: он проверяет, не выделилась ли уже машина.
+    os.environ.setdefault("COLAB_CLI_REQUEST_TIMEOUT", "1800")
+    os.environ.setdefault("COLAB_CLI_ASSIGN_RETRIES", "5")
+    os.environ.setdefault("COLAB_CLI_RETRY_BACKOFF", "20")
+    call(["colab", "version"], check=False)
 
     safe_token = re.sub(r"[^a-z0-9-]", "", args.token.lower())[:18] or str(int(time.time()))
     session_name = f"qorgpt-{safe_token}-s{args.session}"
@@ -137,15 +150,29 @@ def main():
     state = "error"
     remote_error = None
     try:
-        call(["colab", "--auth=adc", "new", "-s", session_name, "--tpu", "v5e1"])
+        try:
+            call(["colab", "--auth=adc", "new", "-s", session_name, "--tpu", "v5e1"])
+        except subprocess.CalledProcessError:
+            # Показываем, не осталась ли на сервере выделенная машина.
+            call(["colab", "--auth=adc", "sessions"], check=False)
+            raise SystemExit(
+                "Colab не выделил TPU v5e1. Проверьте список выше и Runtime -> Manage sessions "
+                "в браузере (лишнюю машину остановите), затем перезапустите позже "
+                "или выберите platform=kaggle.")
         created = True
+        # Чем дольше выделялась машина, тем короче окно обучения.
+        left = JOB_DEADLINE - (time.monotonic() - job_started)
+        config["session_hours"] = max(0.0, min(args.session_hours, left / 3600))
+        config_path.write_text(json.dumps(config), encoding="utf-8")
         call(["colab", "--auth=adc", "upload", "-s", session_name, str(code_archive.resolve()), "/content/qorgpt_code.tar.gz"])
         call(["colab", "--auth=adc", "upload", "-s", session_name, str((ROOT / "requirements-colab.txt").resolve()), "/content/requirements-colab.txt"])
         call(["colab", "--auth=adc", "upload", "-s", session_name, str(config_path.resolve()), "/content/qorgpt_job.json"])
         if resume:
             call(["colab", "--auth=adc", "upload", "-s", session_name, str(resume.resolve()), "/content/qorgpt_resume.tar.gz"])
         try:
-            call(["colab", "--auth=adc", "exec", "-s", session_name, "-f", str(job_script.resolve())])
+            # По умолчанию exec обрывается после 30 с без вывода (в старых версиях CLI: всего).
+            call(["colab", "--auth=adc", "exec", "-s", session_name, "--timeout", "86400",
+                  "-f", str(job_script.resolve())])
         except subprocess.CalledProcessError as exc:
             remote_error = f"Colab job exited with code {exc.returncode}"
         bundle = work / "resume_bundle" / "qorgpt_resume.tar.gz"
