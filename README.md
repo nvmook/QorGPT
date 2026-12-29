@@ -107,7 +107,7 @@ The [SFT configuration](configs/sft.yaml) uses each accepted local example once 
 
 ## Kaggle / Google Colab
 
-The [Train QorGPT workflow](.github/workflows/train.yml) can launch Kaggle GPU/TPU jobs or Google Colab TPU v5e-1 jobs. The TPU selector is constrained by provider: **Kaggle uses v5e-8**, **Colab uses v5e-1**. The previous-run provider is selected separately so a checkpoint can move between platforms.
+The [Train QorGPT workflow](.github/workflows/train.yml) can launch Kaggle GPU/TPU jobs or Google Colab GPU T4 / TPU v5e-1 jobs (`accelerator=gpu` or `tpu`; `tpu_model` is ignored for T4). The TPU selector is constrained by provider: **Kaggle uses v5e-8**, **Colab uses v5e-1**. The previous-run provider is selected separately so a checkpoint can move between platforms.
 
 1. Add `KAGGLE_JSON` in **Settings → Secrets and variables → Actions** for Kaggle runs and Kaggle ↔ Colab transfers.
 2. For Colab, add `COLAB_ADC_JSON` (Google Application Default Credentials) and `RESUME_ENCRYPTION_KEY` (one permanent random key, at least 16 characters). Generate the encryption key once with `python -c "import secrets; print(secrets.token_urlsafe(32))"`; save it only as a GitHub Secret and do not rotate it while old Colab artifacts are still needed.
