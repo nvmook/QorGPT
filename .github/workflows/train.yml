@@ -27,7 +27,7 @@ on:
         options: [kaggle, colab]
         default: kaggle
       accelerator:
-        description: "Ускоритель (Colab в этой версии работает на TPU)"
+        description: "Ускоритель (Colab: gpu = T4, tpu = v5e-1)"
         type: choice
         options: [gpu, tpu]
         default: gpu
@@ -111,8 +111,8 @@ jobs:
               errors.append('session должен быть >= 1')
           if platform == 'kaggle' and accelerator == 'tpu' and tpu != 'v5e-8':
               errors.append('Kaggle TPU: выберите v5e-8')
-          if platform == 'colab' and (accelerator != 'tpu' or tpu != 'v5e-1'):
-              errors.append('Colab: выберите accelerator=tpu и tpu_model=v5e-1')
+          if platform == 'colab' and accelerator == 'tpu' and tpu != 'v5e-1':
+              errors.append('Colab TPU: выберите tpu_model=v5e-1')
           if platform == 'colab' and command != 'start':
               errors.append('Для Colab используйте command=start; продолжение создаёт новую сессию автоматически')
           if session > 1 and previous_platform == 'colab' and not previous_run_id:
@@ -157,7 +157,7 @@ jobs:
           python scripts/kaggle_remote.py "$COMMAND" --platform kaggle --tpu-model "$TPU_MODEL" \
             --mode "$MODE" --accelerator "$ACCELERATOR" --previous "$PREVIOUS" \
             --previous-platform "$PREVIOUS_PLATFORM" --session "$SESSION" --token "$RUN_TOKEN" "${RESUME_ARGS[@]}"
-      - name: Colab TPU v5e-1
+      - name: Colab (T4 / TPU v5e-1)
         id: colab
         if: inputs.platform == 'colab'
         env:
@@ -171,7 +171,7 @@ jobs:
           fi
           python scripts/colab_remote.py --mode "$MODE" --session "$SESSION" \
             --previous-platform "$PREVIOUS_PLATFORM" --previous "$PREVIOUS" \
-            --tpu-model "$TPU_MODEL" --token "$RUN_TOKEN" "${RESUME_ARGS[@]}"
+            --accelerator "$ACCELERATOR" --tpu-model "$TPU_MODEL" --token "$RUN_TOKEN" "${RESUME_ARGS[@]}"
       - name: Encrypt portable Colab checkpoint
         if: steps.colab.outputs.state == 'continue' || steps.colab.outputs.state == 'done'
         env:
@@ -219,8 +219,8 @@ jobs:
           gh workflow run train.yml --ref "$GITHUB_REF_NAME" \
             -f model="$QORGPT_MODEL_NAME" -f version="$QORGPT_MODEL_VERSION" \
             -f release_type="$QORGPT_RELEASE_TYPE" -f mode="$MODE" \
-            -f platform=colab -f accelerator=tpu -f tpu_model=v5e-1 \
-            -f previous_platform=colab -f previous=tpu -f previous_run_id="$GITHUB_RUN_ID" \
+            -f platform=colab -f accelerator="$ACCELERATOR" -f tpu_model="$TPU_MODEL" \
+            -f previous_platform=colab -f previous="$ACCELERATOR" -f previous_run_id="$GITHUB_RUN_ID" \
             -f command=start -f session=$((SESSION+1)) -f token="$RUN_TOKEN"
       - name: Upload distribution artifact
         if: (steps.kaggle.outputs.state == 'done' || steps.colab.outputs.state == 'done') && !startsWith(inputs.command, 'benchmark')
