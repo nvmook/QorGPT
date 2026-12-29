@@ -1,6 +1,7 @@
 """Общий цикл pretraining и SFT: GPU (DDP/FP16) или TPU (PJRT/BF16), resume."""
 import math, os, signal, subprocess, sys, threading, time
 from datetime import timedelta
+from pathlib import Path
 
 import torch
 import torch.distributed as dist
@@ -71,7 +72,8 @@ def reduce_(values, device, op="sum"):
         import torch_xla.core.xla_model as xm
         t = torch.tensor(values, dtype=torch.float32, device=device)
         return xm.all_reduce(xm.REDUCE_SUM if op == "sum" else xm.REDUCE_MAX, t).cpu().tolist()
-    if not dist.is_initialized():
+    # TorchTPU v5e-1 is a single-device runtime: no cross-replica reduction.
+    if device.type == "tpu" or not dist.is_initialized():
         return values
     t = torch.tensor(values, dtype=torch.float64, device=device)
     dist.all_reduce(t, op=dist.ReduceOp.SUM if op == "sum" else dist.ReduceOp.MAX)
@@ -79,8 +81,13 @@ def reduce_(values, device, op="sum"):
 
 
 def loss_sum(model, x, y, device, amp):
-    dtype = torch.bfloat16 if device.type == "xla" else torch.float16
-    with torch.autocast(device.type, dtype=dtype, enabled=amp or device.type == "xla"):
+    dtype = torch.bfloat16 if device.type in ("xla", "tpu") else torch.float16
+    can_autocast = torch.amp.autocast_mode.is_autocast_available(device.type)
+    if device.type == "xla" or (can_autocast and (amp or device.type == "tpu")):
+        context = torch.autocast(device.type, dtype=dtype, enabled=True)
+    else:
+        context = _Null()
+    with context:
         logits = model(x)
     return F.cross_entropy(logits.float().flatten(0, 1), y.flatten(), ignore_index=-100, reduction="sum")
 
@@ -96,7 +103,8 @@ def pad_batch(x, y, length):
 def validate(model, data, batches, micro, rank, world, device, amp):
     model.eval()
     xla = device.type == "xla"
-    total = torch.zeros((), device=device, dtype=torch.float32 if xla else torch.float64)
+    is_tpu = device.type in ("xla", "tpu")
+    total = torch.zeros((), device=device, dtype=torch.float32 if is_tpu else torch.float64)
     count = 0
     n = min(len(data), batches * micro * world)
     # равномерно по всему validation, а не только первый источник
@@ -104,7 +112,7 @@ def validate(model, data, batches, micro, rank, world, device, amp):
     for i in range(0, len(idx), micro):
         part = idx[i:i + micro]
         x, y = collate([data[j] for j in part])
-        if xla and isinstance(data, SftData):
+        if is_tpu and isinstance(data, SftData):
             x, y = pad_batch(x, y, model.cfg["max_seq_len"])
         total.add_(loss_sum(model, x.to(device), y.to(device), device, amp))
         count += int((y != -100).sum())
@@ -146,11 +154,14 @@ def run(stage, max_seconds=0, micro_batch=0, replica=None):
 
 def _train(stage, cfg, w, out, status_file, rank, world, device, max_seconds, micro_batch):
     xla = device.type == "xla"
+    is_tpu = device.type in ("xla", "tpu")
     if xla:
         import torch_xla
         import torch_xla.core.xla_model as xm
         from torch_xla.amp.syncfree import AdamW
     else:
+        # TorchTPU uses the regular PyTorch optimizer API. Keep the optimizer
+        # class identical to the CPU/GPU checkpoint format for portable resume.
         AdamW = torch.optim.AdamW
     t = cfg[stage]["train"]
     mc = cfg["model"]
@@ -198,8 +209,8 @@ def _train(stage, cfg, w, out, status_file, rank, world, device, max_seconds, mi
                  {"params": rest, "weight_decay": 0.0}], lr=t["lr"], betas=(0.9, 0.95))
     sched = torch.optim.lr_scheduler.LambdaLR(
         opt, lambda s: lr_factor(s, total, t["warmup"], t["min_lr"] / t["lr"]))
-    amp = device.type == "cuda"
-    scaler = torch.amp.GradScaler("cuda", enabled=amp)
+    amp = device.type in ("cuda", "tpu")
+    scaler = torch.amp.GradScaler("cuda", enabled=(device.type == "cuda"))
 
     signature = {"model": mc, "batch": batch, "total": total, "seed": seed,
                  "tokenizer": sha256_file(tok.path)}
@@ -211,7 +222,8 @@ def _train(stage, cfg, w, out, status_file, rank, world, device, max_seconds, mi
         model.load_state_dict(state["model"])
         opt.load_state_dict(state["opt"])
         sched.load_state_dict(state["sched"])
-        if amp and state.get("scaler"):
+        # GradScaler is CUDA/FP16-specific. Do not import its state into BF16 TPU runs.
+        if device.type == "cuda" and state.get("scaler"):
             scaler.load_state_dict(state["scaler"])
         if xla:
             # syncfree keeps step on device and requires an empty AMSGrad slot.
@@ -228,16 +240,16 @@ def _train(stage, cfg, w, out, status_file, rank, world, device, max_seconds, mi
         best = min(best, saved_best["val_loss"])
 
     # Буферы cos/sin одинаковы и неизменны на всех GPU.
-    net = DDP(model, device_ids=[device.index] if amp else None,
-              broadcast_buffers=False) if world > 1 and not xla else model
-    backend = "TPU/XLA" if xla else "GPU/процессов"
+    net = DDP(model, device_ids=[device.index] if device.type == "cuda" else None,
+              broadcast_buffers=False) if world > 1 and not is_tpu else model
+    backend = "TPU/XLA" if xla else "TPU/TorchTPU" if device.type == "tpu" else "GPU/процессов"
     log(f"[{stage}] параметры {model.num_parameters():,} | {backend} {world} | micro {micro} x accum "
         f"{accum} x {world} = {batch} посл./шаг | шагов {total}")
-    if rank == 0 and not xla:
+    if rank == 0 and not is_tpu:
         log(f"  {gpu_stats()}")
 
     def save(obj, path, **kwargs):
-        if xla:  # CPU tensors keep checkpoints portable across backends.
+        if is_tpu:  # CPU tensors keep checkpoints portable across backends.
             from torch.utils._pytree import tree_map
             obj = tree_map(lambda v: v.detach().cpu() if torch.is_tensor(v) else v, obj)
         ckpt.save(obj, path, **kwargs)
@@ -255,6 +267,18 @@ def _train(stage, cfg, w, out, status_file, rank, world, device, max_seconds, mi
             save({"model": model.state_dict(), "opt": opt.state_dict(), "sched": sched.state_dict(),
                        "scaler": scaler.state_dict(), "step": step, "tokens": tokens, "best": best,
                        "rng": rng, "signature": signature, "config": cfg}, out / "last.pt")
+            mirror = os.environ.get("QORGPT_MIRROR_DIR")
+            if mirror:
+                # Mirror only the stage's checkpoint files. Dataset shards are
+                # copied once by the Colab launcher, avoiding repeated GB copies.
+                import shutil
+                target = Path(mirror) / "checkpoints" / stage
+                target.mkdir(parents=True, exist_ok=True)
+                for item in out.iterdir():
+                    if item.is_file() and (item.suffix == ".pt" or item.name.endswith((".sha256", ".json"))):
+                        tmp = target / (item.name + ".sync")
+                        shutil.copy2(item, tmp)
+                        os.replace(tmp, target / item.name)
             log(f"  [checkpoint, шаг {step}]")
         if xla and world > 1:
             xm.rendezvous("after-save")
@@ -273,12 +297,13 @@ def _train(stage, cfg, w, out, status_file, rank, world, device, max_seconds, mi
 
     loader = torch.utils.data.DataLoader(
         train, batch_sampler=BatchSampler(train, step, total, batch, micro, rank, world, seed),
-        collate_fn=collate, num_workers=0 if xla else 2, pin_memory=amp,
-        persistent_workers=not xla, prefetch_factor=None if xla else 4)
+        collate_fn=collate, num_workers=0 if is_tpu else 2,
+        pin_memory=(device.type == "cuda"), persistent_workers=not is_tpu,
+        prefetch_factor=None if is_tpu else 4)
     batches = iter(loader)
     model.train()
     t_log = t_save = time.time()
-    acc_loss = torch.zeros((), device=device, dtype=torch.float32 if xla else torch.float64)
+    acc_loss = torch.zeros((), device=device, dtype=torch.float32 if is_tpu else torch.float64)
     acc_tokens = 0
     log_start_step = step
     last_scale = scaler.get_scale()
@@ -316,7 +341,7 @@ def _train(stage, cfg, w, out, status_file, rank, world, device, max_seconds, mi
                 step_tokens = train.targets(indices[rank::world])
         for micro_i in range(accum):
             x, y = next(batches)
-            if xla and stage == "sft":
+            if is_tpu and stage == "sft":
                 # All replicas use the same bucket to limit graph recompilations.
                 length = int(train.len[indices].max()) - 1
                 x, y = pad_batch(x, y, min(mc["max_seq_len"], 128 * ((length + 127) // 128)))
@@ -368,8 +393,9 @@ def _train(stage, cfg, w, out, status_file, rank, world, device, max_seconds, mi
             last_train = acc_loss.item() / max(acc_tokens, 1)
             dt = time.time() - t_log
             eta = (total - step) * dt / (step - log_start_step) / 3600
-            info = backend if xla else gpu_stats() if rank == 0 else ""
-            memory = f"VRAM {torch.cuda.max_memory_allocated() / 2**30:.1f}GiB " if amp else ""
+            info = backend if is_tpu else gpu_stats() if rank == 0 else ""
+            memory = (f"VRAM {torch.cuda.max_memory_allocated() / 2**30:.1f}GiB "
+                      if device.type == "cuda" else "")
             log(f"[{stage}] {step}/{total} ({100 * step / total:.1f}%) loss {last_train:.4f} "
                 f"lr {opt.param_groups[0]['lr']:.2e} {acc_tokens / dt:,.0f} tok/s {memory}"
                 f"ETA {eta:.2f}h | {info}")
@@ -392,8 +418,8 @@ def _train(stage, cfg, w, out, status_file, rank, world, device, max_seconds, mi
             "train_loss": last_train, "val_loss": val_loss, "best_val_loss": best,
             "perplexity": math.exp(min(best if stage == "sft" else val_loss, 30)),
             "target_tokens_trained": tokens, "steps": total, "seconds": seconds,
-            "tokens_per_sec": tokens / max(seconds, 1e-9), "gpus": 0 if xla else world,
-            "tpu_cores": world if xla else 0,
+            "tokens_per_sec": tokens / max(seconds, 1e-9), "gpus": 0 if is_tpu else world,
+            "tpu_cores": world if is_tpu else 0,
             "parameters": model.num_parameters()})
         write_json(status_file, {"state": "completed"})
 
