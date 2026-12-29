@@ -9,3 +9,4 @@ datasets>=3.0
 zstandard
 safetensors
 jinja2>=3.1
+cryptography>=41
