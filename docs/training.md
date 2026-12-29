@@ -1,6 +1,6 @@
 # Обучение
 - Шаг: 32 последовательности на все GPU. micro_batch 8; при OOM 4→2→1, accumulation растёт, расписание LR не меняется.
-- AdamW + cosine с warmup, clip 1.0. GPU используют FP16 и GradScaler, TPU используют BF16 через PyTorch/XLA.
+- AdamW + cosine с warmup, clip 1.0. GPU используют FP16 и GradScaler; Kaggle TPU v5e-8 использует BF16 через PyTorch/XLA, Colab TPU v5e-1 — BF16 через TorchTPU.
 - SFT: loss только на ответах assistant и `<|im_end|>`; padding = -100; один диалог на последовательность.
 - Gradient checkpointing: `grad_checkpointing: true` в yaml.
 
@@ -60,3 +60,59 @@ python scripts/export_gguf.py
 Новые контрольные запросы исключаются из подготовки диалогов по нормализованному тексту. Для перечисления фруктов исключаются и похожие запросы с указанием запятой. Свободные веб-тексты и прежние веса могут содержать близкие примеры. Старые задания, например `calculator` на английском, есть в локальных данных и служат только для диагностики.
 
 На телефоне откройте заново экспортированный GGUF со встроенным шаблоном ChatML в новом чате. Изменения в Python не обновляют уже скачанный файл.
+
+## Выбор Kaggle / Colab и TPU
+
+В **Actions → Train QorGPT → Run workflow** доступны отдельные поля для текущего и предыдущего запуска:
+
+| Поле | Что выбрать |
+| --- | --- |
+| `platform` | Где запускать текущую сессию: `kaggle` или `colab` |
+| `accelerator` | `gpu` или `tpu`; Colab в этом workflow использует TPU |
+| `tpu_model` | `v5e-8` для Kaggle TPU либо `v5e-1` для Colab |
+| `previous_platform` | Где находится Output предыдущей сессии: `kaggle` или `colab` |
+| `previous` | Тип ускорителя предыдущей Kaggle-сессии (`gpu` / `tpu`); для Colab-источника игнорируется |
+| `session` | Номер **новой** сессии. Например, `3` означает, что предыдущая — `2` |
+| `previous_run_id` | GitHub Actions Run ID предыдущей Colab-сессии; обязателен, когда `session > 1` и `previous_platform=colab` |
+
+Допустимые сочетания:
+
+- Kaggle + GPU — обычный Kaggle GPU runtime.
+- Kaggle + TPU + `v5e-8` — существующий PyTorch/XLA launcher на восемь TPU-реплик.
+- Colab + TPU + `v5e-1` — отдельный однокристальный TorchTPU launcher.
+- `v5e-8` на Colab и `v5e-1` на Kaggle отклоняются до запуска.
+
+### Возобновление между платформами
+
+Colab workflow шифрует архив `QORGPT_WORK` (AES-256-GCM) до загрузки GitHub Actions Artifact `qorgpt-resume` (срок хранения — 90 дней). Это важно для публичных репозиториев: доступ к самому artifact всё равно определяется правами GitHub, поэтому в artifact хранится только зашифрованный файл. Он содержит tokenizer, подготовленные shard-файлы и checkpoint optimizer/scheduler.
+
+- Kaggle → Kaggle: Kaggle подключает предыдущий kernel Output как `kernel_sources`.
+- Kaggle → Colab: Colab runner скачивает Output предыдущего Kaggle kernel через `KAGGLE_JSON`, затем загружает архив в Colab runtime.
+- Colab → Colab: укажите `previous_run_id`; Actions скачает artifact предыдущего workflow run.
+- Colab → Kaggle: укажите `previous_run_id`; Actions скачает artifact и создаст приватный Kaggle Dataset с архивом, который подключается к новому kernel.
+
+Для Colab добавьте в **GitHub → Settings → Secrets and variables → Actions** секреты `COLAB_ADC_JSON` и `RESUME_ENCRYPTION_KEY`. Первый — содержимое Google Application Default Credentials JSON, созданного с нужными Colab scopes. Второй — постоянный случайный ключ для шифрования checkpoint artifact. Создайте его один раз, например `python -c "import secrets; print(secrets.token_urlsafe(32))"`, и сохраните только в GitHub Secret. Не меняйте ключ между сессиями, иначе старый artifact нельзя будет расшифровать.
+
+```bash
+gcloud auth application-default login \
+  --scopes=openid,https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/colaboratory
+```
+
+Скопируйте содержимое `~/.config/gcloud/application_default_credentials.json` в secret `COLAB_ADC_JSON`. Не добавляйте этот JSON в репозиторий. Для перехода Kaggle → Colab также должен быть задан существующий secret `KAGGLE_JSON`; для скачивания датасетов может использоваться `HF_TOKEN`.
+
+Пример: продолжить обучение после Kaggle GPU session 2 на Colab TPU:
+
+| Поле | Значение |
+| --- | --- |
+| `platform` | `colab` |
+| `accelerator` | `tpu` |
+| `tpu_model` | `v5e-1` |
+| `previous_platform` | `kaggle` |
+| `previous` | `gpu` |
+| `session` | `3` |
+| `previous_run_id` | оставить пустым |
+| `command` | `start` |
+
+Colab запускает ограниченную сессию, возвращает `qorgpt-resume` artifact, а если обучение не завершено — workflow автоматически создаёт следующую сессию и передаёт Run ID предыдущей.
+
+Важно: Google Colab CLI может запросить runtime только при наличии соответствующего доступа/квоты на аккаунте. Наличие выбора `v5e-1` в workflow не гарантирует, что Google выделит TPU. Реальный TPU-запуск и совместимость установленной версии TorchTPU должны быть проверены на аккаунте пользователя; локальные CI-тесты не эмулируют TPU. Архив передаётся в Actions после штатного завершения удалённой сессии. Если Colab runtime будет аварийно уничтожен до возврата архива, текущая сессия не сможет передать свой последний локальный checkpoint; продолжение останется доступно из последнего успешно сохранённого источника.
