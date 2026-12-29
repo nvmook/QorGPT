@@ -50,10 +50,6 @@ on:
         description: "Номер новой сессии (1 = начать с нуля)"
         required: true
         default: "1"
-      previous_run_id:
-        description: "Run ID из URL предыдущей Colab-сессии (нужен, если previous_platform=colab)"
-        required: false
-        default: ""
       command:
         description: "start = обучить, watch = ждать Kaggle kernel, benchmark = перемерить релиз"
         type: choice
@@ -92,9 +88,7 @@ jobs:
           python-version: "3.12"
       - name: Validate provider and session selection
         env:
-          PREVIOUS_RUN_ID: ${{ inputs.previous_run_id }}
           COMMAND: ${{ inputs.command }}
-          RESUME_ENCRYPTION_KEY: ${{ secrets.RESUME_ENCRYPTION_KEY }}
         run: |
           python - <<'PY'
           import os, sys
@@ -102,9 +96,6 @@ jobs:
           accelerator = os.environ['ACCELERATOR']
           tpu = os.environ['TPU_MODEL']
           session = int(os.environ['SESSION'])
-          previous_platform = os.environ['PREVIOUS_PLATFORM']
-          previous_run_id = os.environ['PREVIOUS_RUN_ID'].strip()
-          resume_key = os.environ.get('RESUME_ENCRYPTION_KEY', '')
           command = os.environ['COMMAND']
           errors = []
           if session < 1:
@@ -115,33 +106,12 @@ jobs:
               errors.append('Colab TPU: выберите tpu_model=v5e-1')
           if platform == 'colab' and command != 'start':
               errors.append('Для Colab используйте command=start; продолжение создаёт новую сессию автоматически')
-          if session > 1 and previous_platform == 'colab' and not previous_run_id:
-              errors.append('Для предыдущей Colab-сессии укажите previous_run_id из GitHub Actions')
-          if (platform == 'colab' or (session > 1 and previous_platform == 'colab')) and len(resume_key) < 16:
-              errors.append('Добавьте GitHub Secret RESUME_ENCRYPTION_KEY (не менее 16 символов) для шифрования checkpoint artifact')
           if errors:
               print('\n'.join('::error::' + e for e in errors))
               sys.exit(1)
           PY
       - name: Install Kaggle client
-        if: inputs.platform == 'kaggle' || (inputs.platform == 'colab' && inputs.session != '1' && inputs.previous_platform == 'kaggle')
         run: pip install -q "kaggle==2.2.6" pyyaml requests "PyNaCl>=1.5,<2"
-      - name: Download previous Colab checkpoint bundle
-        if: inputs.session != '1' && inputs.previous_platform == 'colab'
-        uses: actions/download-artifact@v4
-        with:
-          name: qorgpt-resume
-          run-id: ${{ inputs.previous_run_id }}
-          github-token: ${{ github.token }}
-          path: previous_resume
-      - name: Install resume encryption dependency
-        if: inputs.platform == 'colab' || (inputs.session != '1' && inputs.previous_platform == 'colab')
-        run: pip install -q cryptography
-      - name: Decrypt previous Colab checkpoint bundle
-        if: inputs.session != '1' && inputs.previous_platform == 'colab'
-        env:
-          RESUME_ENCRYPTION_KEY: ${{ secrets.RESUME_ENCRYPTION_KEY }}
-        run: python scripts/resume_crypto.py decrypt previous_resume/qorgpt_resume.tar.gz.enc previous_resume/qorgpt_resume.tar.gz
       - name: Kaggle
         id: kaggle
         if: inputs.platform == 'kaggle'
@@ -150,13 +120,9 @@ jobs:
           HF_TOKEN: ${{ (inputs.command == 'start' || inputs.command == 'benchmark') && secrets.HF_TOKEN || '' }}
           COMMAND: ${{ inputs.command }}
         run: |
-          RESUME_ARGS=()
-          if [ "$SESSION" -gt 1 ] && [ "$PREVIOUS_PLATFORM" = "colab" ]; then
-            RESUME_ARGS+=(--resume-bundle "previous_resume/qorgpt_resume.tar.gz")
-          fi
           python scripts/kaggle_remote.py "$COMMAND" --platform kaggle --tpu-model "$TPU_MODEL" \
             --mode "$MODE" --accelerator "$ACCELERATOR" --previous "$PREVIOUS" \
-            --previous-platform "$PREVIOUS_PLATFORM" --session "$SESSION" --token "$RUN_TOKEN" "${RESUME_ARGS[@]}"
+            --previous-platform "$PREVIOUS_PLATFORM" --session "$SESSION" --token "$RUN_TOKEN"
       - name: Colab (T4 / TPU v5e-1)
         id: colab
         if: inputs.platform == 'colab'
@@ -165,27 +131,9 @@ jobs:
           KAGGLE_JSON: ${{ secrets.KAGGLE_JSON }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
-          RESUME_ARGS=()
-          if [ "$SESSION" -gt 1 ] && [ "$PREVIOUS_PLATFORM" = "colab" ]; then
-            RESUME_ARGS+=(--resume-bundle "previous_resume/qorgpt_resume.tar.gz")
-          fi
           python scripts/colab_remote.py --mode "$MODE" --session "$SESSION" \
             --previous-platform "$PREVIOUS_PLATFORM" --previous "$PREVIOUS" \
-            --accelerator "$ACCELERATOR" --tpu-model "$TPU_MODEL" --token "$RUN_TOKEN" "${RESUME_ARGS[@]}"
-      - name: Encrypt portable Colab checkpoint
-        if: steps.colab.outputs.state == 'continue' || steps.colab.outputs.state == 'done'
-        env:
-          RESUME_ENCRYPTION_KEY: ${{ secrets.RESUME_ENCRYPTION_KEY }}
-        run: python scripts/resume_crypto.py encrypt work/resume_bundle/qorgpt_resume.tar.gz work/resume_bundle/qorgpt_resume.tar.gz.enc
-      - name: Upload encrypted Colab resume checkpoint
-        if: steps.colab.outputs.state == 'continue' || steps.colab.outputs.state == 'done'
-        uses: actions/upload-artifact@v4
-        with:
-          name: qorgpt-resume
-          path: work/resume_bundle/qorgpt_resume.tar.gz.enc
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 90
+            --accelerator "$ACCELERATOR" --tpu-model "$TPU_MODEL" --token "$RUN_TOKEN"
       - name: Wait for current Kaggle kernel
         if: steps.kaggle.outputs.state == 'waiting'
         env:
@@ -220,7 +168,7 @@ jobs:
             -f model="$QORGPT_MODEL_NAME" -f version="$QORGPT_MODEL_VERSION" \
             -f release_type="$QORGPT_RELEASE_TYPE" -f mode="$MODE" \
             -f platform=colab -f accelerator="$ACCELERATOR" -f tpu_model="$TPU_MODEL" \
-            -f previous_platform=colab -f previous="$ACCELERATOR" -f previous_run_id="$GITHUB_RUN_ID" \
+            -f previous_platform=colab -f previous="$ACCELERATOR" \
             -f command=start -f session=$((SESSION+1)) -f token="$RUN_TOKEN"
       - name: Upload distribution artifact
         if: (steps.kaggle.outputs.state == 'done' || steps.colab.outputs.state == 'done') && !startsWith(inputs.command, 'benchmark')

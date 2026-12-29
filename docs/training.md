@@ -73,7 +73,6 @@ python scripts/export_gguf.py
 | `previous_platform` | Где находится Output предыдущей сессии: `kaggle` или `colab` |
 | `previous` | Тип ускорителя предыдущей Kaggle-сессии (`gpu` / `tpu`); для Colab-источника игнорируется |
 | `session` | Номер **новой** сессии. Например, `3` означает, что предыдущая — `2` |
-| `previous_run_id` | GitHub Actions Run ID предыдущей Colab-сессии; обязателен, когда `session > 1` и `previous_platform=colab` |
 
 Допустимые сочетания:
 
@@ -88,10 +87,10 @@ Colab workflow шифрует архив `QORGPT_WORK` (AES-256-GCM) до заг
 
 - Kaggle → Kaggle: Kaggle подключает предыдущий kernel Output как `kernel_sources`.
 - Kaggle → Colab: Colab runner скачивает Output предыдущего Kaggle kernel через `KAGGLE_JSON`, затем загружает архив в Colab runtime.
-- Colab → Colab: укажите `previous_run_id`; Actions скачает artifact предыдущего workflow run.
-- Colab → Kaggle: укажите `previous_run_id`; Actions скачает artifact и создаст приватный Kaggle Dataset с архивом, который подключается к новому kernel.
+- Colab → Colab: `previous_platform=colab`; Colab сам читает приватный Kaggle Dataset `<user>/<модель>-<mode>-colab`.
+- Colab → Kaggle: `previous_platform=colab`; тот же Dataset подключается к новому kernel.
 
-Для Colab добавьте в **GitHub → Settings → Secrets and variables → Actions** секреты `COLAB_ADC_JSON` и `RESUME_ENCRYPTION_KEY`. Первый — содержимое Google Application Default Credentials JSON, созданного с нужными Colab scopes. Второй — постоянный случайный ключ для шифрования checkpoint artifact. Создайте его один раз, например `python -c "import secrets; print(secrets.token_urlsafe(32))"`, и сохраните только в GitHub Secret. Не меняйте ключ между сессиями, иначе старый artifact нельзя будет расшифровать.
+Для Colab нужны секреты `COLAB_ADC_JSON` и `KAGGLE_JSON`. Ключ Kaggle передаётся на вашу машину Colab, чтобы она сама скачивала и сохраняла checkpoint.
 
 ```bash
 gcloud auth application-default login \
@@ -110,7 +109,6 @@ gcloud auth application-default login \
 | `previous_platform` | `kaggle` |
 | `previous` | `gpu` |
 | `session` | `3` |
-| `previous_run_id` | оставить пустым |
 | `command` | `start` |
 
 Colab запускает ограниченную сессию, возвращает `qorgpt-resume` artifact, а если обучение не завершено — workflow автоматически создаёт следующую сессию и передаёт Run ID предыдущей.

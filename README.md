@@ -110,7 +110,7 @@ The [SFT configuration](configs/sft.yaml) uses each accepted local example once 
 The [Train QorGPT workflow](.github/workflows/train.yml) can launch Kaggle GPU/TPU jobs or Google Colab GPU T4 / TPU v5e-1 jobs (`accelerator=gpu` or `tpu`; `tpu_model` is ignored for T4). The TPU selector is constrained by provider: **Kaggle uses v5e-8**, **Colab uses v5e-1**. The previous-run provider is selected separately so a checkpoint can move between platforms.
 
 1. Add `KAGGLE_JSON` in **Settings → Secrets and variables → Actions** for Kaggle runs and Kaggle ↔ Colab transfers.
-2. For Colab, add `COLAB_ADC_JSON` (Google Application Default Credentials) and `RESUME_ENCRYPTION_KEY` (one permanent random key, at least 16 characters). Generate the encryption key once with `python -c "import secrets; print(secrets.token_urlsafe(32))"`; save it only as a GitHub Secret and do not rotate it while old Colab artifacts are still needed.
+2. For Colab, add `COLAB_ADC_JSON` (Google Application Default Credentials) and `KAGGLE_JSON`. Colab keeps its state in the private Kaggle Dataset `<user>/<model>-<mode>-colab`; the Kaggle key is sent to your Colab VM for this.
 3. Open **Actions → Train QorGPT → Run workflow**. Choose the current `platform`, `accelerator`, `tpu_model`, `previous_platform`, previous Kaggle `previous` accelerator, and the next `session` number.
 
 **Example: continue after Kaggle GPU session 2 on Colab TPU session 3**
@@ -123,11 +123,10 @@ The [Train QorGPT workflow](.github/workflows/train.yml) can launch Kaggle GPU/T
 | `previous_platform` | `kaggle` |
 | `previous` | `gpu` |
 | `session` | `3` |
-| `previous_run_id` | leave empty |
 | `command` | `start` |
 | `mode` | same as the previous run (`full` for full training) |
 
-Keep the same model, version and `mode` as the source run: the Kaggle kernel name is derived from those values. For a previous Colab run, choose `previous_platform=colab` and paste that run's GitHub Actions Run ID into `previous_run_id`. Colab checkpoints are AES-GCM encrypted before they are stored as GitHub Actions artifacts. Colab-to-Kaggle handoffs use a private-by-default Kaggle Dataset; Kaggle-to-Colab handoffs fetch the prior Kaggle kernel Output through `KAGGLE_JSON`.
+Keep the same model, version and `mode` as the source run: the Kaggle kernel name is derived from those values. For a previous Colab run, choose `previous_platform=colab`; the state is read from the private Kaggle Dataset automatically.
 
 **Google Colab authentication**
 
@@ -138,7 +137,7 @@ gcloud auth application-default login \
   --scopes=openid,https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/colaboratory
 ```
 
-Colab TPU allocation still depends on the account's available access/quota. A workflow selection requests v5e-1 but cannot guarantee that Google will allocate it. The Colab TorchTPU backend is covered by local unit tests only; validate the first run with a small `mode=smoke` job before starting a full training chain. The checkpoint archive is returned when the remote session exits normally; an unexpected runtime loss before download can discard that session's newest local checkpoint.
+Colab TPU allocation still depends on the account's available access/quota. A workflow selection requests v5e-1 but cannot guarantee that Google will allocate it. The Colab TorchTPU backend is covered by local unit tests only; validate the first run with a small `mode=smoke` job before starting a full training chain. The state is uploaded to Kaggle when the remote session ends; losing the runtime before that discards the session's progress.
 
 **Hugging Face authentication**
 

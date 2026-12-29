@@ -22,7 +22,7 @@ def safe_extract_work(archive_path, destination):
     """Extract a trusted workflow archive while rejecting path traversal."""
     archive_path, destination = Path(archive_path), Path(destination).resolve()
     destination.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(archive_path, "r:gz") as tar:
+    with tarfile.open(archive_path, "r:*") as tar:
         members = tar.getmembers()
         for member in members:
             name = PurePosixPath(member.name)

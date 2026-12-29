@@ -2,6 +2,7 @@
 """Remote entry point executed inside a Colab GPU (T4) or TPU v5e-1 runtime."""
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -12,7 +13,6 @@ from pathlib import Path
 
 CONFIG_PATH = Path("/content/qorgpt_job.json")
 CODE_ARCHIVE = Path("/content/qorgpt_code.tar.gz")
-RESUME_ARCHIVE = Path("/content/qorgpt_resume.tar.gz")
 WORK_ROOT = Path("/content")
 RESULT_PATH = Path("/content/qorgpt_result.json")
 
@@ -24,12 +24,19 @@ def run(cmd, **kwargs):
 
 def main():
     cfg = json.loads(CONFIG_PATH.read_text())
+    CONFIG_PATH.unlink()  # в нём секреты
+    key_file = Path.home() / ".kaggle" / "kaggle.json"
+    key_file.parent.mkdir(exist_ok=True)
+    key_file.write_text(cfg.pop("kaggle_json"))
+    key_file.chmod(0o600)
+    restored = False
     result = {"complete": False, "state": "error", "error": None}
     started = time.monotonic()
     work = WORK_ROOT / ("luna_smoke" if cfg["mode"] == "smoke" else "luna")
     code = WORK_ROOT / "QorGPT"
     gpu = cfg.get("accelerator", "tpu") == "gpu"
     try:
+        run([sys.executable, "-m", "pip", "install", "-q", "kaggle==2.2.6"])
         if gpu:
             # CUDA-сборка torch уже есть в образе Colab; без GPU не учим на CPU.
             run([sys.executable, "-c", "import torch; assert torch.cuda.is_available(), 'нет GPU'; "
@@ -58,18 +65,17 @@ def main():
         if cfg.get("hf_token"):
             os.environ["HF_TOKEN"] = cfg["hf_token"]
 
-        from qorgpt.transfer import safe_extract_work, pack_work
+        from qorgpt import colab_store
         if cfg.get("resume"):
-            if not RESUME_ARCHIVE.is_file():
-                raise RuntimeError("Resume requested, but qorgpt_resume.tar.gz was not uploaded")
-            safe_extract_work(RESUME_ARCHIVE, WORK_ROOT)
-            if not work.exists():
-                raise RuntimeError(f"Resume archive did not contain {work.name}/")
-            (work / "qorgpt_work.marker").touch()
+            source = colab_store.fetch(cfg["source_kind"], cfg["source_ref"],
+                                       WORK_ROOT / "previous", work.name)
+            shutil.move(str(source), str(work))
+            shutil.rmtree(WORK_ROOT / "previous", ignore_errors=True)
             from qorgpt.checkpoint import verify
             pre = work / "checkpoints" / "pretraining"
             if not (verify(pre / "final.pt") or verify(pre / "last.pt") or verify(pre / "last.prev.pt")):
                 raise RuntimeError("The imported work directory has no valid pretraining checkpoint")
+        restored = True
 
         work.mkdir(parents=True, exist_ok=True)
         (work / "qorgpt_work.marker").touch()
@@ -127,12 +133,17 @@ def main():
         result.update(state="error", error=f"{type(exc).__name__}: {exc}")
         traceback.print_exc()
     finally:
-        if work.exists():
+        # Не затираем хороший dataset, если прошлое состояние не восстановилось.
+        if restored and (work / "checkpoints").is_dir():
             try:
-                from qorgpt.transfer import pack_work
-                pack_work(work, RESUME_ARCHIVE)
-            except Exception:
+                from qorgpt import colab_store
+                colab_store.publish(work, cfg["state_ref"], WORK_ROOT / "staging")
+                if result["state"] == "done":
+                    colab_store.publish(work / "dist", cfg["dist_ref"], WORK_ROOT / "staging_dist")
+            except Exception as exc:
                 traceback.print_exc()
+                result.update(state="error", error=f"не удалось сохранить на Kaggle: {exc}")
+        key_file.unlink(missing_ok=True)
         RESULT_PATH.write_text(json.dumps(result, ensure_ascii=False, indent=2))
         print("RESULT", json.dumps(result, ensure_ascii=False), flush=True)
     if result["state"] == "error":

@@ -1,8 +1,7 @@
 """Validation for Kaggle/Colab accelerator and resume routing."""
 
 
-def validate_selection(platform, accelerator, tpu_model, previous_platform, session,
-                       has_resume_bundle=False):
+def validate_selection(platform, accelerator, tpu_model, previous_platform, session):
     if platform not in ("kaggle", "colab"):
         raise ValueError("platform must be kaggle or colab")
     if accelerator not in ("gpu", "tpu"):
@@ -18,6 +17,4 @@ def validate_selection(platform, accelerator, tpu_model, previous_platform, sess
     # For Colab GPU (T4) the tpu_model field is ignored.
     if platform == "colab" and accelerator == "tpu" and tpu_model != "v5e-1":
         raise ValueError("Colab TPU selection must be v5e-1")
-    if int(session) > 1 and previous_platform == "colab" and not has_resume_bundle:
-        raise ValueError("previous_platform=colab requires the previous GitHub Actions resume artifact")
     return True

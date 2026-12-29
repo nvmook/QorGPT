@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from qorgpt.transfer import pack_work, safe_extract_work  # noqa: E402
+from qorgpt import colab_store  # noqa: E402
 from qorgpt.utils import model_info, model_id  # noqa: E402
 from qorgpt.runners import validate_selection  # noqa: E402
 
@@ -50,28 +50,6 @@ def write_kaggle_credentials():
     return username
 
 
-def kaggle_source_bundle(mode, previous_session, previous_accelerator, smoke):
-    """Fetch the previous Kaggle kernel Output and package its work directory."""
-    username = write_kaggle_credentials()
-    suffix = "-tpu" if previous_accelerator == "tpu" else ""
-    slug = (f"{model_id().replace('.', '-')}-{mode}{suffix}-"
-            f"{'a' if previous_session % 2 else 'b'}")
-    ref = f"{username}/{slug}"
-    target = Path("kaggle_previous_output")
-    if target.exists():
-        shutil.rmtree(target)
-    call(["kaggle", "kernels", "output", ref, "-p", target])
-    candidates = list(target.glob("**/qorgpt_work.marker"))
-    expected = "luna_smoke" if smoke else "luna"
-    work = next((p.parent for p in candidates if p.parent.name == expected), None)
-    if work is None:
-        raise SystemExit(f"В Output {ref} не найдена рабочая папка {expected} с qorgpt_work.marker")
-    archive = Path("work/resume_bundle/qorgpt_resume.tar.gz")
-    pack_work(work, archive)
-    print(f"Получен предыдущий Kaggle checkpoint: {ref}", flush=True)
-    return archive
-
-
 def build_code_archive(path):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -101,26 +79,27 @@ def main():
     ap.add_argument("--previous", choices=("gpu", "tpu"), default="gpu")
     ap.add_argument("--accelerator", choices=("gpu", "tpu"), default="tpu")
     ap.add_argument("--tpu-model", choices=("v5e-8", "v5e-1"), default="v5e-1")
-    ap.add_argument("--resume-bundle", default="")
     ap.add_argument("--token", required=True)
     ap.add_argument("--session-hours", type=float, default=4.6)
     ap.add_argument("--micro-batch", type=int, default=2)
     args = ap.parse_args()
     job_started = time.monotonic()
     try:
-        validate_selection("colab", args.accelerator, args.tpu_model, args.previous_platform,
-                           args.session, has_resume_bundle=bool(args.resume_bundle and Path(args.resume_bundle).is_file())
-                           or args.previous_platform == "kaggle")
+        validate_selection("colab", args.accelerator, args.tpu_model, args.previous_platform, args.session)
     except ValueError as exc:
         ap.error(str(exc))
 
     work = Path("work")
-    resume = Path(args.resume_bundle) if args.resume_bundle else None
-    if args.session > 1 and args.previous_platform == "colab":
-        if resume is None or not resume.is_file():
-            ap.error("previous_platform=colab requires the qorgpt-resume artifact from previous_run_id")
-    elif args.session > 1 and args.previous_platform == "kaggle":
-        resume = kaggle_source_bundle(args.mode, args.session - 1, args.previous, args.mode == "smoke")
+    user = write_kaggle_credentials()
+    state_ref = colab_store.dataset_ref(user, model_id(), args.mode)
+    dist_ref = colab_store.dataset_ref(user, model_id(), args.mode, "colab-dist")
+    if args.previous_platform == "kaggle":
+        suffix = "-tpu" if args.previous == "tpu" else ""
+        source_kind = "kernel"
+        source_ref = (f"{user}/{model_id().replace('.', '-')}-{args.mode}{suffix}-"
+                      f"{'a' if (args.session - 1) % 2 else 'b'}")
+    else:
+        source_kind, source_ref = "dataset", state_ref
 
     configure_adc()
     call([sys.executable, "-m", "pip", "install", "-q", "google-colab-cli"])
@@ -144,6 +123,11 @@ def main():
         "session_hours": args.session_hours,
         "micro_batch": args.micro_batch,
         "hf_token": os.environ.get("HF_TOKEN", ""),
+        "kaggle_json": os.environ["KAGGLE_JSON"],
+        "source_kind": source_kind,
+        "source_ref": source_ref,
+        "state_ref": state_ref,
+        "dist_ref": dist_ref,
     }
     config_path = work / "qorgpt_job.json"
     config_path.write_text(json.dumps(config), encoding="utf-8")
@@ -170,22 +154,12 @@ def main():
         call(["colab", "--auth=adc", "upload", "-s", session_name, str(code_archive.resolve()), "/content/qorgpt_code.tar.gz"])
         call(["colab", "--auth=adc", "upload", "-s", session_name, str((ROOT / "requirements-colab.txt").resolve()), "/content/requirements-colab.txt"])
         call(["colab", "--auth=adc", "upload", "-s", session_name, str(config_path.resolve()), "/content/qorgpt_job.json"])
-        if resume:
-            call(["colab", "--auth=adc", "upload", "-s", session_name, str(resume.resolve()), "/content/qorgpt_resume.tar.gz"])
         try:
             # По умолчанию exec обрывается после 30 с без вывода (в старых версиях CLI: всего).
             call(["colab", "--auth=adc", "exec", "-s", session_name, "--timeout", "86400",
                   "-f", str(job_script.resolve())])
         except subprocess.CalledProcessError as exc:
             remote_error = f"Colab job exited with code {exc.returncode}"
-        bundle = work / "resume_bundle" / "qorgpt_resume.tar.gz"
-        bundle.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            call(["colab", "--auth=adc", "download", "-s", session_name,
-                  "/content/qorgpt_resume.tar.gz", str(bundle.resolve())])
-        except subprocess.CalledProcessError:
-            if remote_error is None:
-                raise
         result_path = work / "colab_result.json"
         try:
             call(["colab", "--auth=adc", "download", "-s", session_name,
@@ -203,19 +177,9 @@ def main():
     if state == "error":
         output(state="error")
         raise SystemExit(remote_error or "Colab run failed; see logs above")
-    if not (work / "resume_bundle" / "qorgpt_resume.tar.gz").is_file():
-        output(state="error")
-        raise SystemExit("Colab did not return a resume archive; cannot safely continue")
-    # The distribution is packed into the same result archive's work/dist folder;
-    # the next workflow step may publish it after unpacking locally if complete.
     if state == "done":
-        dist_dir = Path("work/dist")
-        dist_dir.mkdir(parents=True, exist_ok=True)
-        unpacked = Path("work/unpacked")
-        safe_extract_work(work / "resume_bundle" / "qorgpt_resume.tar.gz", unpacked)
-        source = unpacked / ("luna_smoke" if args.mode == "smoke" else "luna") / "dist"
-        if source.exists():
-            shutil.copytree(source, dist_dir, dirs_exist_ok=True)
+        source = colab_store.fetch_dir(dist_ref, work / "dist_download")
+        shutil.copytree(source, work / "dist", dirs_exist_ok=True)
     output(state=state)
     if remote_error:
         print(f"Предупреждение Colab: {remote_error}", flush=True)

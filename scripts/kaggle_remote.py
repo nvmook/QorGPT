@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from qorgpt.utils import model_id, model_info  # noqa: E402
 from qorgpt.runners import validate_selection  # noqa: E402
-from qorgpt import hf_transfer  # noqa: E402
+from qorgpt import hf_transfer, colab_store  # noqa: E402
 
 TPU_SHAPE = "TpuV5E8"
 CODE_DIRS = ("qorgpt", "scripts", "configs", "kaggle", "data", "requirements.txt", "requirements-bench.txt")
@@ -27,12 +27,6 @@ sys.path[:0] = [str(CODE), str(CODE / "kaggle")]
 import kaggle_setup as ks
 result = {"token": TOKEN, "complete": False, "error": None}
 try:
-    if RESUME_DATASET:
-        from qorgpt.transfer import safe_extract_work
-        bundles = list(Path("/kaggle/input").glob("**/qorgpt_resume.tar.gz"))
-        if not bundles:
-            raise RuntimeError("Предыдущий Colab artifact не найден в подключённом Kaggle Dataset")
-        safe_extract_work(bundles[0], Path("/kaggle/working"))
     pip = [sys.executable, "-m", "pip", "install", "-q"]
     if ACCELERATOR == "tpu":
         os.environ.setdefault("OMP_NUM_THREADS", "2")
@@ -160,49 +154,6 @@ def build_kernel(folder, user, mode, session, token, repo=None, accelerator="gpu
     return meta
 
 
-def upload_resume_dataset(bundle, user, token):
-    """Publish a private Kaggle Dataset containing a cross-provider checkpoint bundle."""
-    import shutil
-    bundle = Path(bundle)
-    if not bundle.is_file():
-        raise SystemExit(f"не найден архив предыдущего Colab запуска: {bundle}")
-    # Include the session token in the digest so each chained session gets a
-    # distinct private dataset slug, even when the GitHub run id is long.
-    suffix = hashlib.sha256(token.encode("utf-8")).hexdigest()[:12]
-    slug_name = f"qorgpt-resume-{suffix}"
-    dataset_id = f"{user}/{slug_name}"
-    folder = Path("resume_dataset")
-    if folder.exists():
-        shutil.rmtree(folder)
-    folder.mkdir(parents=True)
-    shutil.copy2(bundle, folder / "qorgpt_resume.tar.gz")
-    (folder / "dataset-metadata.json").write_text(json.dumps({
-        "title": f"QorGPT resume {suffix}",
-        "id": dataset_id,
-        "licenses": [{"name": "CC0-1.0"}],
-    }, indent=2))
-    code, text = kaggle("datasets", "create", "-p", str(folder), "--dir-mode", "zip")
-    print(text)
-    if code or re.search(r"error|not valid", text, re.I):
-        raise SystemExit("не удалось создать приватный Kaggle Dataset для переноса checkpoint")
-    return dataset_id
-
-
-def pack_kaggle_output(output_dir, smoke=False):
-    from qorgpt.transfer import pack_work
-    output_dir = Path(output_dir)
-    marker = list(output_dir.glob("**/qorgpt_work.marker"))
-    candidates = [m.parent for m in marker]
-    expected = "luna_smoke" if smoke else "luna"
-    work = next((p for p in candidates if p.name == expected), None)
-    if work is None:
-        raise SystemExit("Kaggle Output не содержит рабочую папку с qorgpt_work.marker")
-    target = Path("work/resume_bundle/qorgpt_resume.tar.gz")
-    pack_work(work, target)
-    print(f"Resume bundle: {target} ({target.stat().st_size / 2**20:.1f} MiB)", flush=True)
-    return target
-
-
 def output(**kv):
     with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as f:
         f.writelines(f"{k}={v}\n" for k, v in kv.items())
@@ -215,7 +166,6 @@ def main():
     ap.add_argument("--accelerator", choices=["gpu", "tpu"], default="gpu")
     ap.add_argument("--previous", choices=["gpu", "tpu"], default="gpu")
     ap.add_argument("--previous-platform", choices=["kaggle", "colab"], default="kaggle")
-    ap.add_argument("--resume-bundle", default="", help="архив Colab checkpoint для cross-provider resume")
     ap.add_argument("--tpu-model", choices=["v5e-8", "v5e-1"], default="v5e-8")
     ap.add_argument("--platform", choices=["kaggle"], default="kaggle")
     ap.add_argument("--session", type=int, default=1)
@@ -224,7 +174,7 @@ def main():
     a = ap.parse_args()
     try:
         validate_selection(a.platform, a.accelerator, a.tpu_model, a.previous_platform,
-                           a.session, has_resume_bundle=bool(a.resume_bundle and Path(a.resume_bundle).is_file()))
+                           a.session)
     except ValueError as exc:
         ap.error(str(exc))
     # Keep the secret out of the Kaggle CLI environment and generated code.
@@ -238,7 +188,7 @@ def main():
         folder = Path("kernel")
         resume_dataset = None
         if not bench and a.session > 1 and a.previous_platform == "colab":
-            resume_dataset = upload_resume_dataset(a.resume_bundle, user, f"{a.token}-s{a.session}")
+            resume_dataset = colab_store.dataset_ref(user, model_id(), a.mode)
         build_kernel(folder, user, a.mode, a.session, a.token,
                      os.environ["GITHUB_REPOSITORY"] if bench else None, a.accelerator,
                      a.previous, a.previous_platform, resume_dataset, hf_handle=handle)
@@ -279,8 +229,6 @@ def main():
     code, text = kaggle("kernels", "output", ref, "-p", str(out))
     print(text[-3000:])
     result_file = out / "result.json"
-    if not bench and result_file.exists():
-        pack_kaggle_output(out, smoke=(a.mode == "smoke"))
     if not result_file.exists():
         raise SystemExit(f"нет result.json; откройте лог kernel {ref} на Kaggle")
     result = json.loads(result_file.read_text())
