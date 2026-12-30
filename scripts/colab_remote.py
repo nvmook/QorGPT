@@ -26,6 +26,24 @@ CODE_DIRS = ("qorgpt", "scripts", "configs", "data", "requirements-colab.txt")
 JOB_DEADLINE = (355 - 45) * 60
 
 
+# Сколько один job ждёт машину, прежде чем передать ожидание новому запуску.
+ALLOC_WINDOW = 90 * 60
+SAVED_MARK = "Промежуточное сохранение на Kaggle готово"
+
+
+def allocate(session_name, hardware, window=ALLOC_WINDOW, pause=300):
+    """Пробует получить машину, пока не выйдет window. True, если получилось."""
+    until = time.monotonic() + window
+    while True:
+        if call(["colab", "--auth=adc", "new", "-s", session_name, *hardware], check=False).returncode == 0:
+            return True
+        call(["colab", "--auth=adc", "sessions"], check=False)
+        if time.monotonic() >= until:
+            return False
+        print(f"Свободной машины нет, повтор через {pause} с", flush=True)
+        time.sleep(pause)
+
+
 def output(**values):
     with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a", encoding="utf-8") as f:
         for key, value in values.items():
@@ -92,7 +110,7 @@ print("@@POLL", OFFSET + len(data), int(os.path.exists({REMOTE_RESULT!r})), int(
 """
 
 
-def run_detached(session_name, job_script, work, give_up_at, interval=60, max_failures=15):
+def run_detached(session_name, job_script, work, give_up_at, interval=60, max_failures=15, seen=None):
     """Запускает job фоном на VM и читает его лог короткими запросами.
 
     Обрыв связи не останавливает обучение: следующий запрос дочитает лог.
@@ -124,7 +142,10 @@ def run_detached(session_name, job_script, work, give_up_at, interval=60, max_fa
         failures = 0
         new_offset, finished, alive = map(int, match.group(1, 2, 3))
         data = base64.b64decode("".join(match.group(4).split()))
-        print(data.decode("utf-8", errors="replace"), end="", flush=True)
+        text = data.decode("utf-8", errors="replace")
+        print(text, end="", flush=True)
+        if seen is not None and SAVED_MARK in text:
+            seen.add("saved")
         more = new_offset - offset >= 200000
         offset = new_offset
         if more:
@@ -183,8 +204,8 @@ def main():
 
     # Выделение TPU может длиться дольше 120 с (таймаут HTTP по умолчанию).
     # Повторы делает сам CLI: он проверяет, не выделилась ли уже машина.
-    os.environ.setdefault("COLAB_CLI_REQUEST_TIMEOUT", "1800")
-    os.environ.setdefault("COLAB_CLI_ASSIGN_RETRIES", "5")
+    os.environ.setdefault("COLAB_CLI_REQUEST_TIMEOUT", "600")
+    os.environ.setdefault("COLAB_CLI_ASSIGN_RETRIES", "2")
     os.environ.setdefault("COLAB_CLI_RETRY_BACKOFF", "20")
     call(["colab", "version"], check=False)
 
@@ -212,17 +233,15 @@ def main():
     created = False
     state = "error"
     remote_error = None
+    seen = set()
+    # Ошибка входа должна остановить job, а не крутить ожидание вечно.
+    call(["colab", "--auth=adc", "sessions"])
     try:
         hardware = ["--gpu", "T4"] if args.accelerator == "gpu" else ["--tpu", "v5e1"]
-        try:
-            call(["colab", "--auth=adc", "new", "-s", session_name, *hardware])
-        except subprocess.CalledProcessError:
-            # Показываем, не осталась ли на сервере выделенная машина.
-            call(["colab", "--auth=adc", "sessions"], check=False)
-            raise SystemExit(
-                f"Colab не выделил {hardware[1]}. Проверьте список выше и Runtime -> Manage sessions "
-                "в браузере (лишнюю машину остановите), затем перезапустите позже "
-                "или выберите platform=kaggle.")
+        if not allocate(session_name, hardware):
+            print("Машину не дали, ожидание продолжит новый запуск workflow", flush=True)
+            output(state="wait")
+            return
         created = True
         # Чем дольше выделялась машина, тем короче окно обучения.
         left = JOB_DEADLINE - (time.monotonic() - job_started)
@@ -232,7 +251,7 @@ def main():
         call(["colab", "--auth=adc", "upload", "-s", session_name, str((ROOT / "requirements-colab.txt").resolve()), "/content/requirements-colab.txt"])
         call(["colab", "--auth=adc", "upload", "-s", session_name, str(config_path.resolve()), "/content/qorgpt_job.json"])
         remote_error = run_detached(session_name, job_script, work,
-                                    job_started + JOB_DEADLINE + 30 * 60)
+                                    job_started + JOB_DEADLINE + 30 * 60, seen=seen)
         result_path = work / "colab_result.json"
         try:
             call(["colab", "--auth=adc", "download", "-s", session_name,
@@ -242,11 +261,14 @@ def main():
             remote_error = result.get("error") or remote_error
         except (subprocess.CalledProcessError, ValueError, OSError):
             if remote_error is None:
-                raise
+                remote_error = "не удалось получить результат с Colab"
     finally:
         if created:
             call(["colab", "--auth=adc", "stop", "-s", session_name], check=False)
 
+    if state == "error" and "saved" in seen:
+        print(f"Сбой ({remote_error}), но checkpoint сохранён: продолжит следующая сессия", flush=True)
+        state = "continue"
     if state == "error":
         output(state="error")
         raise SystemExit(remote_error or "Colab run failed; see logs above")
