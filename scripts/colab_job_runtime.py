@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 import traceback
 from pathlib import Path
@@ -29,6 +30,31 @@ def run(cmd, **kwargs):
         raise subprocess.CalledProcessError(proc.returncode, proc.args)
 
 
+SNAPSHOT_MINUTES = 45
+
+
+def snapshots(work, ref, stop):
+    """Пока идёт обучение, раз в SNAPSHOT_MINUTES сохраняет состояние на Kaggle."""
+    from qorgpt import colab_store
+
+    def link(src, dst):
+        # Большие файлы не меняются на месте (замена атомарна), мелкие копируем.
+        (os.link if os.path.getsize(src) > 1 << 20 else shutil.copy2)(src, dst)
+
+    while not stop.wait(SNAPSHOT_MINUTES * 60):
+        if not any((work / "checkpoints").glob("*/*.pt")):
+            continue
+        snap = WORK_ROOT / "snapshot"
+        try:
+            shutil.rmtree(snap, ignore_errors=True)
+            shutil.copytree(work, snap / work.name, copy_function=link,
+                            ignore=shutil.ignore_patterns("dist", "*.tmp"))
+            colab_store.publish(snap / work.name, ref, WORK_ROOT / "staging_snapshot")
+            print("Промежуточное сохранение на Kaggle готово", flush=True)
+        except Exception:
+            traceback.print_exc()
+
+
 def main():
     cfg = json.loads(CONFIG_PATH.read_text())
     CONFIG_PATH.unlink()  # в нём секреты
@@ -37,6 +63,8 @@ def main():
     key_file.write_text(cfg.pop("kaggle_json"))
     key_file.chmod(0o600)
     restored = False
+    stop = threading.Event()
+    saver = None
     result = {"complete": False, "state": "error", "error": None}
     started = time.monotonic()
     work = WORK_ROOT / ("luna_smoke" if cfg["mode"] == "smoke" else "luna")
@@ -86,6 +114,8 @@ def main():
 
         work.mkdir(parents=True, exist_ok=True)
         (work / "qorgpt_work.marker").touch()
+        saver = threading.Thread(target=snapshots, args=(work, cfg["state_ref"], stop), daemon=True)
+        saver.start()
 
         def script(name, *args):
             run([sys.executable, code / "scripts" / name, *args], cwd=code)
@@ -140,6 +170,9 @@ def main():
         result.update(state="error", error=f"{type(exc).__name__}: {exc}")
         traceback.print_exc()
     finally:
+        stop.set()
+        if saver:
+            saver.join()
         # Не затираем хороший dataset, если прошлое состояние не восстановилось.
         if restored and (work / "checkpoints").is_dir():
             try:
