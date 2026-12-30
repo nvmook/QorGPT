@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """GitHub Actions driver for Google Colab (GPU T4 or TPU v5e-1) using google-colab-cli."""
 import argparse
+import base64
 import json
 import os
 import re
@@ -58,6 +59,82 @@ def build_code_archive(path):
             tar.add(ROOT / name, arcname=name,
                     filter=lambda info: None if "__pycache__" in info.name.split("/") else info)
     return path
+
+
+REMOTE_JOB = "/content/qorgpt_job.py"
+REMOTE_LOG = "/content/qorgpt.log"
+REMOTE_PID = "/content/qorgpt.pid"
+REMOTE_RESULT = "/content/qorgpt_result.json"
+
+LAUNCH = f"""
+import subprocess, sys
+log = open({REMOTE_LOG!r}, "ab")
+p = subprocess.Popen([sys.executable, "-u", {REMOTE_JOB!r}], stdout=log, stderr=subprocess.STDOUT,
+                     stdin=subprocess.DEVNULL, start_new_session=True)
+open({REMOTE_PID!r}, "w").write(str(p.pid))
+print("STARTED", p.pid)
+"""
+
+POLL = f"""
+import base64, os
+try:
+    pid = int(open({REMOTE_PID!r}).read())
+    alive = open("/proc/%d/stat" % pid).read().rsplit(")", 1)[1].split()[0] != "Z"
+except OSError:
+    alive = False
+data = b""
+if os.path.exists({REMOTE_LOG!r}):
+    with open({REMOTE_LOG!r}, "rb") as f:
+        f.seek(OFFSET)
+        data = f.read(200000)
+print("@@POLL", OFFSET + len(data), int(os.path.exists({REMOTE_RESULT!r})), int(alive),
+      base64.b64encode(data).decode(), "@@END")
+"""
+
+
+def run_detached(session_name, job_script, work, give_up_at, interval=60, max_failures=15):
+    """Запускает job фоном на VM и читает его лог короткими запросами.
+
+    Обрыв связи не останавливает обучение: следующий запрос дочитает лог.
+    Возвращает None или текст ошибки.
+    """
+    exec_cmd = ["colab", "--auth=adc", "exec", "-s", session_name, "--timeout", "600", "-f"]
+    call(["colab", "--auth=adc", "upload", "-s", session_name, str(job_script.resolve()), REMOTE_JOB])
+    launch = work / "launch.py"
+    launch.write_text(LAUNCH, encoding="utf-8")
+    call([*exec_cmd, str(launch.resolve())])
+
+    poll = work / "poll.py"
+    offset = failures = 0
+    while time.monotonic() < give_up_at:
+        poll.write_text(POLL.replace("OFFSET", str(offset)), encoding="utf-8")
+        try:
+            out = subprocess.run([*exec_cmd, str(poll.resolve())], capture_output=True,
+                                 text=True, timeout=900).stdout
+        except subprocess.TimeoutExpired:
+            out = ""
+        match = re.search(r"@@POLL (\d+) ([01]) ([01])(.*?)@@END", out, re.S)
+        if not match:
+            failures += 1
+            print(f"Нет ответа от Colab ({failures}/{max_failures}), обучение не трогаю", flush=True)
+            if failures >= max_failures:
+                return "потеряна связь с Colab"
+            time.sleep(interval)
+            continue
+        failures = 0
+        new_offset, finished, alive = map(int, match.group(1, 2, 3))
+        data = base64.b64decode("".join(match.group(4).split()))
+        print(data.decode("utf-8", errors="replace"), end="", flush=True)
+        more = new_offset - offset >= 200000
+        offset = new_offset
+        if more:
+            continue
+        if finished:
+            return None
+        if not alive:
+            return "процесс обучения на Colab завершился без результата"
+        time.sleep(interval)
+    return "вышло время GitHub job"
 
 
 def configure_adc():
@@ -154,12 +231,8 @@ def main():
         call(["colab", "--auth=adc", "upload", "-s", session_name, str(code_archive.resolve()), "/content/qorgpt_code.tar.gz"])
         call(["colab", "--auth=adc", "upload", "-s", session_name, str((ROOT / "requirements-colab.txt").resolve()), "/content/requirements-colab.txt"])
         call(["colab", "--auth=adc", "upload", "-s", session_name, str(config_path.resolve()), "/content/qorgpt_job.json"])
-        try:
-            # По умолчанию exec обрывается после 30 с без вывода (в старых версиях CLI: всего).
-            call(["colab", "--auth=adc", "exec", "-s", session_name, "--timeout", "86400",
-                  "-f", str(job_script.resolve())])
-        except subprocess.CalledProcessError as exc:
-            remote_error = f"Colab job exited with code {exc.returncode}"
+        remote_error = run_detached(session_name, job_script, work,
+                                    job_started + JOB_DEADLINE + 30 * 60)
         result_path = work / "colab_result.json"
         try:
             call(["colab", "--auth=adc", "download", "-s", session_name,
