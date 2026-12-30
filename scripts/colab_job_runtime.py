@@ -88,7 +88,10 @@ def main():
             shutil.rmtree(code)
         code.mkdir(parents=True)
         with tarfile.open(CODE_ARCHIVE, "r:gz") as archive:
-            archive.extractall(code)
+            if hasattr(tarfile, "data_filter"):
+                archive.extractall(code, filter="data")
+            else:
+                archive.extractall(code)
         sys.path.insert(0, str(code))
         os.environ.update(
             QORGPT_WORK=str(work),
@@ -107,6 +110,9 @@ def main():
             shutil.move(str(source), str(work))
             shutil.rmtree(WORK_ROOT / "previous", ignore_errors=True)
             from qorgpt.checkpoint import verify
+            tokenizer = work / "tokenizer"
+            if not all((tokenizer / n).is_file() for n in ("tokenizer.model", "tokenizer_config.json")):
+                raise RuntimeError("The imported work directory has no tokenizer")
             pre = work / "checkpoints" / "pretraining"
             if not (verify(pre / "final.pt") or verify(pre / "last.pt") or verify(pre / "last.prev.pt")):
                 raise RuntimeError("The imported work directory has no valid pretraining checkpoint")
@@ -142,12 +148,7 @@ def main():
             if left < 300:
                 raise RuntimeError("Not enough runtime remains to start pretraining safely")
             train("pretraining", left)
-        from qorgpt.utils import read_json
-        state = read_json(work / "status.json", {}) or {}
-        pre_done = (work / "checkpoints" / "pretraining" / "final.pt").exists() and state.get("state") == "completed"
-        if (work / "checkpoints" / "pretraining" / "final.pt").exists():
-            pre_done = True
-        if not pre_done:
+        if not (work / "checkpoints" / "pretraining" / "final.pt").exists():
             result.update(state="continue", error=None)
         else:
             if not (work / "data" / "sft" / "summary.json").exists():
@@ -155,9 +156,7 @@ def main():
             left = max(0, budget - (time.monotonic() - started))
             if not (work / "checkpoints" / "sft" / "final.pt").exists() and left >= 300:
                 train("sft", left)
-            state = read_json(work / "status.json", {}) or {}
-            sft_done = (work / "checkpoints" / "sft" / "final.pt").exists()
-            if sft_done:
+            if (work / "checkpoints" / "sft" / "final.pt").exists():
                 script("evaluate.py")
                 script("export_pt.py")
                 script("export_gguf.py")
