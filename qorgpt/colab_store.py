@@ -22,6 +22,19 @@ def _kaggle(*args, check=True):
     return r.returncode, text
 
 
+MISSING = re.compile(r"cannot access|denied|not found|\b40[34]\b", re.I)
+
+
+def available(kind, ref):
+    """False только если Kaggle явно говорит, что источника нет или он недоступен.
+
+    Сетевой сбой не считается отсутствием: ошибку тогда покажет само скачивание.
+    """
+    command = "kernels" if kind == "kernel" else "datasets"
+    code, text = _kaggle(command, "status", ref, check=False)
+    return not (code and MISSING.search(text))
+
+
 def fetch(kind, ref, target, name):
     """kind: 'kernel' | 'dataset'. Возвращает папку name с qorgpt_work.marker."""
     target = Path(target)
