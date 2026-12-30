@@ -158,6 +158,17 @@ jobs:
             -f platform=kaggle -f accelerator="$ACCELERATOR" -f tpu_model=v5e-8 \
             -f previous_platform=kaggle -f previous="$ACCELERATOR" \
             -f command=start -f session=$((SESSION+1)) -f token="$RUN_TOKEN"
+      - name: Keep waiting for a Colab machine
+        if: steps.colab.outputs.state == 'wait'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run train.yml --ref "$GITHUB_REF_NAME" \
+            -f model="$QORGPT_MODEL_NAME" -f version="$QORGPT_MODEL_VERSION" \
+            -f release_type="$QORGPT_RELEASE_TYPE" -f mode="$MODE" \
+            -f platform=colab -f accelerator="$ACCELERATOR" -f tpu_model="$TPU_MODEL" \
+            -f previous_platform="$PREVIOUS_PLATFORM" -f previous="$PREVIOUS" \
+            -f command=start -f session="$SESSION" -f token="$RUN_TOKEN"
       - name: Start next Colab session
         if: steps.colab.outputs.state == 'continue'
         env:
