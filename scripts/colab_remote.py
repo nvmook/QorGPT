@@ -69,6 +69,29 @@ def write_kaggle_credentials():
     return username
 
 
+def resume_sources(user, mode, session, previous, previous_platform):
+    """Где искать прошлое состояние: сначала выбранное в workflow, затем запасные варианты."""
+    letter = "a" if (session - 1) % 2 else "b"
+    base = f"{user}/{model_id().replace('.', '-')}-{mode}"
+    accelerators = (previous, "tpu" if previous == "gpu" else "gpu")
+    kernels = [("kernel", f"{base}{'-tpu' if acc == 'tpu' else ''}-{letter}") for acc in accelerators]
+    dataset = [("dataset", colab_store.dataset_ref(user, model_id(), mode))]
+    return kernels + dataset if previous_platform == "kaggle" else dataset + kernels
+
+
+def find_source(user, mode, session, previous, previous_platform):
+    """Первый существующий источник. Проверяется до того, как занята машина Colab."""
+    sources = resume_sources(user, mode, session, previous, previous_platform)
+    for index, (kind, ref) in enumerate(sources):
+        if colab_store.available(kind, ref):
+            if index:
+                print(f"::warning::{sources[0][1]} не найден, продолжаю из {kind} {ref}", flush=True)
+            return kind, ref
+    checked = ", ".join(ref for _, ref in sources)
+    raise SystemExit(f"Нечего продолжать для session={session}: на Kaggle нет {checked}. "
+                     "Для обучения с нуля запустите с session=1; иначе проверьте model, version и mode.")
+
+
 def build_code_archive(path):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -191,13 +214,10 @@ def main():
     user = write_kaggle_credentials()
     state_ref = colab_store.dataset_ref(user, model_id(), args.mode)
     dist_ref = colab_store.dataset_ref(user, model_id(), args.mode, "colab-dist")
-    if args.previous_platform == "kaggle":
-        suffix = "-tpu" if args.previous == "tpu" else ""
-        source_kind = "kernel"
-        source_ref = (f"{user}/{model_id().replace('.', '-')}-{args.mode}{suffix}-"
-                      f"{'a' if (args.session - 1) % 2 else 'b'}")
-    else:
-        source_kind, source_ref = "dataset", state_ref
+    source_kind, source_ref = "dataset", state_ref  # для session=1 не используется
+    if args.session > 1:
+        source_kind, source_ref = find_source(user, args.mode, args.session,
+                                              args.previous, args.previous_platform)
 
     configure_adc()
     call([sys.executable, "-m", "pip", "install", "-q", "google-colab-cli"])
