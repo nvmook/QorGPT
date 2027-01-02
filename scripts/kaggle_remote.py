@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Запуск и ожидание Kaggle-kernel из GitHub Actions. Токен GitHub на Kaggle не передаётся."""
 import argparse, base64, hashlib, io, json, os, re, subprocess, sys, tarfile, time
+from contextlib import contextmanager
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -137,8 +139,36 @@ def credentials():
     return user
 
 
+@contextmanager
+def progress(phase, interval=60):
+    """Report the local wait separately from the last observed remote state."""
+    started = time.monotonic()
+    stop = threading.Event()
+
+    def heartbeat():
+        while not stop.wait(interval):
+            elapsed = int(time.monotonic() - started)
+            print(f"[Kaggle] {phase} — ожидание {elapsed} с", flush=True)
+
+    print(f"[Kaggle] {phase}", flush=True)
+    thread = threading.Thread(target=heartbeat, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join()
+
+
 def kaggle(*args):
-    r = subprocess.run(["kaggle", *args], capture_output=True, text=True)
+    status = args[:2] == ("kernels", "status")
+    try:
+        r = subprocess.run(["kaggle", *args], capture_output=True, text=True,
+                           timeout=45 if status else None)
+    except subprocess.TimeoutExpired:
+        if not status:
+            raise
+        return 124, "Kaggle: запрос статуса не ответил за 45 с"
     return r.returncode, r.stdout + r.stderr
 
 
@@ -226,6 +256,7 @@ def main():
         source_token = a.token
         if a.command == "recover":
             a.token += "-recover-" + os.environ.get("GITHUB_RUN_ID", str(time.time_ns()))
+    print(f"[Kaggle] {a.command} · session={a.session} · https://www.kaggle.com/code/{ref}", flush=True)
     deadline = time.time() + a.hours * 3600
     if a.command in ("start", "benchmark", "recover"):
         handle = hf_transfer.new_handle(user) if hf_token else None
@@ -237,15 +268,17 @@ def main():
                      os.environ["GITHUB_REPOSITORY"] if bench else None, a.accelerator,
                      a.previous, a.previous_platform, resume_dataset, hf_handle=handle, source_token=source_token)
         flags = ["--accelerator", TPU_SHAPE] if not bench and a.accelerator == "tpu" else []
-        code, text = kaggle("kernels", "push", "-p", str(folder), *flags)
-        print(text)
+        with progress("Отправка kernel"):
+            code, text = kaggle("kernels", "push", "-p", str(folder), *flags)
+        print(text, flush=True)
         if code or re.search(r"error|not valid", text, re.I):
             raise SystemExit("Kaggle не принял kernel")
         pushed = time.monotonic()
         if handle:
             try:
-                sent = hf_transfer.send(handle, ref, text, hf_token, kaggle,
-                                        pushed + max(0, deadline - time.time() - 300))
+                with progress("HF Hub — ожидание запуска kernel и передачи доступа"):
+                    sent = hf_transfer.send(handle, ref, text, hf_token, kaggle,
+                                            pushed + max(0, deadline - time.time() - 300))
             except Exception:
                 sent = False  # keep monitoring the already-started kernel
             finally:
@@ -254,7 +287,11 @@ def main():
                 print("HF Hub: Kaggle получил HF_TOKEN. Статус авторизации в логе Kaggle.", flush=True)
             else:
                 print("HF Hub: передача не подтверждена. Проверьте лог авторизации в Kaggle.", flush=True)
-        time.sleep(max(0, 180 - (time.monotonic() - pushed)))  # дождаться обновления status
+        # Do not mistake the preceding kernel version for this push.
+        remaining = 180 - (time.monotonic() - pushed)
+        if remaining > 0:
+            with progress(f"Пауза до первого опроса статуса ({remaining:.0f} с)"):
+                time.sleep(remaining)
     failures = 0
     while True:
         code, text = kaggle("kernels", "status", ref)
@@ -268,10 +305,15 @@ def main():
         if time.time() > deadline:
             output(state="waiting", **({"recovery_token": a.token} if recover else {}))
             return
-        time.sleep(600)
+        if code:
+            with progress("Повтор запроса статуса через 10 мин"):
+                time.sleep(600)
+        else:
+            time.sleep(60)
     out = Path("kaggle_output")
-    code, text = kaggle("kernels", "output", ref, "-p", str(out))
-    print(text[-3000:])
+    with progress("Скачивание результатов kernel"):
+        code, text = kaggle("kernels", "output", ref, "-p", str(out))
+    print(text[-3000:], flush=True)
     result_file = out / "result.json"
     if not result_file.exists():
         raise SystemExit(f"нет result.json; откройте лог kernel {ref} на Kaggle")
