@@ -37,22 +37,51 @@ try:
     subprocess.run(pip + ["-r", str(CODE / "requirements.txt")], check=True)
     ks.receive_hf_token(__HF_HANDLE__)
     ks.setup_hf_auth()
-    ks.restore_previous()
-    if RESUME:
-        ks.require_checkpoint()
-    ks.run_script("train_tokenizer.py")
-    ks.run_script("prepare_data.py", "--stage", "pretraining")
-    hours = 7.5 if ACCELERATOR == "tpu" else 9.5
-    pretrained = ks.train("pretraining", hours, accelerator=ACCELERATOR)
-    if pretrained:
-        ks.run_script("prepare_data.py", "--stage", "sft")
-    if pretrained and ks.train("sft", hours, accelerator=ACCELERATOR):  # запас на экспорт и бенчмарки
+    if __RECOVER__:
+        from qorgpt.checkpoint import verify
+        sources = [p.parent for p in Path("/kaggle/input").rglob("result.json")
+                   if p.parent.joinpath("luna/checkpoints/sft/final.pt").is_file()
+                   and json.loads(p.read_text()).get("token") == __SOURCE_TOKEN__]
+        if len(sources) != 1:
+            raise RuntimeError("No unique matching Kaggle output with final SFT weights")
+        source = sources[0] / "luna"
+        work = Path(os.environ["QORGPT_WORK"])
+        for rel in ("checkpoints/sft/final.pt", "checkpoints/sft/final.pt.sha256",
+                    "checkpoints/pretraining/metrics.json", "checkpoints/sft/metrics.json",
+                    "tokenizer/tokenizer.model", "tokenizer/tokenizer_config.json"):
+            (work / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source / rel, work / rel)
+        if not verify(work / "checkpoints/sft/final.pt"):
+            raise RuntimeError("Invalid SFT checkpoint SHA256")
+        for rel in ("data/pretrain/summary.json", "data/sft/summary.json"):
+            if (source / rel).is_file():
+                (work / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source / rel, work / rel)
+        ready = True
+    else:
+        ks.restore_previous()
+        if RESUME:
+            ks.require_checkpoint()
+        ks.run_script("train_tokenizer.py")
+        ks.run_script("prepare_data.py", "--stage", "pretraining")
+        hours = 7.5 if ACCELERATOR == "tpu" else 9.5
+        pretrained = ks.train("pretraining", hours, accelerator=ACCELERATOR)
+        if pretrained:
+            ks.run_script("prepare_data.py", "--stage", "sft")
+        ready = pretrained and ks.train("sft", hours, accelerator=ACCELERATOR)
+    if ready:
         for name in ("evaluate.py", "export_pt.py", "export_gguf.py"):
             ks.run_script(name)
         if ACCELERATOR == "tpu" and not SMOKE:
             ks.benchmark_before_deadline(8.25)
         else:
             ks.run_script("benchmark.py")
+        if __RECOVER__:
+            report = json.loads((work / "dist/benchmarks.json").read_text())
+            if not report.get("tasks") or report.get("error"):
+                raise RuntimeError("No benchmark scores, see benchmark log")
+            if report.get("errors"):
+                print("Partial benchmark results:", list(report["errors"]))
         shutil.make_archive("/kaggle/working/luna_dist", "zip", Path(os.environ["QORGPT_WORK"]) / "dist")
         result["complete"] = True
 except BaseException as e:
@@ -123,7 +152,7 @@ def bench_slug():
 
 
 def build_kernel(folder, user, mode, session, token, repo=None, accelerator="gpu", previous="gpu",
-                 previous_platform="kaggle", resume_dataset=None, hf_handle=None):
+                 previous_platform="kaggle", resume_dataset=None, hf_handle=None, source_token=None):
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         for name in CODE_DIRS:
@@ -134,6 +163,8 @@ def build_kernel(folder, user, mode, session, token, repo=None, accelerator="gpu
     base = f"https://github.com/{repo}/releases/download/{name_.lower()}-v{version}/"
     template = BENCH_KERNEL if repo else KERNEL
     code = (template.replace("__BASE__", repr(base)).replace("__MODEL__", repr(f"{model_id()}.pt"))
+            .replace("__RECOVER__", str(bool(source_token)))
+            .replace("__SOURCE_TOKEN__", repr(source_token))
             .replace("__HF_HANDLE__", repr(hf_handle))
             .replace("__ACCELERATOR__", repr(accelerator)).replace("__RESUME__", str(session > 1))
             .replace("__RESUME_DATASET__", repr(resume_dataset or ""))
@@ -150,6 +181,10 @@ def build_kernel(folder, user, mode, session, token, repo=None, accelerator="gpu
             "competition_sources": [], "model_sources": [],
             "kernel_sources": [f"{user}/{slug(mode, session - 1, previous)}"]
                 if session > 1 and not repo and previous_platform == "kaggle" else []}
+    if source_token:
+        meta["kernel_sources"] = [f"{user}/{name}"]
+        meta["title"] = name + "-recover"
+        meta["id"] = f"{user}/{name}-recover"
     (folder / "kernel-metadata.json").write_text(json.dumps(meta, indent=2))
     return meta
 
@@ -161,7 +196,7 @@ def output(**kv):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("command", choices=["start", "watch", "benchmark", "benchmark-watch"])
+    ap.add_argument("command", choices=["start", "watch", "recover", "recover-watch", "benchmark", "benchmark-watch"])
     ap.add_argument("--mode", choices=["smoke", "full"], required=True)
     ap.add_argument("--accelerator", choices=["gpu", "tpu"], default="gpu")
     ap.add_argument("--previous", choices=["gpu", "tpu"], default="gpu")
@@ -182,16 +217,25 @@ def main():
     user = credentials()
     bench = a.command.startswith("benchmark")
     ref = f"{user}/{bench_slug() if bench else slug(a.mode, a.session, a.accelerator)}"
+    recover = a.command.startswith("recover")
+    source_token = None
+    if recover:
+        if a.mode != "full" or a.accelerator != "gpu" or not re.fullmatch(r"run[0-9]+" if a.command == "recover" else r"run[0-9]+-recover-[0-9]+", a.token):
+            ap.error("recover requires full, gpu and original run token (run + digits)")
+        ref += "-recover"
+        source_token = a.token
+        if a.command == "recover":
+            a.token += "-recover-" + os.environ.get("GITHUB_RUN_ID", str(time.time_ns()))
     deadline = time.time() + a.hours * 3600
-    if a.command in ("start", "benchmark"):
+    if a.command in ("start", "benchmark", "recover"):
         handle = hf_transfer.new_handle(user) if hf_token else None
         folder = Path("kernel")
         resume_dataset = None
-        if not bench and a.session > 1 and a.previous_platform == "colab":
+        if not bench and not recover and a.session > 1 and a.previous_platform == "colab":
             resume_dataset = colab_store.dataset_ref(user, model_id(), a.mode)
         build_kernel(folder, user, a.mode, a.session, a.token,
                      os.environ["GITHUB_REPOSITORY"] if bench else None, a.accelerator,
-                     a.previous, a.previous_platform, resume_dataset, hf_handle=handle)
+                     a.previous, a.previous_platform, resume_dataset, hf_handle=handle, source_token=source_token)
         flags = ["--accelerator", TPU_SHAPE] if not bench and a.accelerator == "tpu" else []
         code, text = kaggle("kernels", "push", "-p", str(folder), *flags)
         print(text)
@@ -222,7 +266,7 @@ def main():
         if not code and "running" not in status and "queued" not in status:
             break
         if time.time() > deadline:
-            output(state="waiting")
+            output(state="waiting", **({"recovery_token": a.token} if recover else {}))
             return
         time.sleep(600)
     out = Path("kaggle_output")
@@ -236,6 +280,8 @@ def main():
         raise SystemExit("получен результат другого запуска")
     if result["error"]:
         raise SystemExit(f"ошибка на Kaggle: {result['error']} (лог: kernel {ref})")
+    if recover and not result["complete"]:
+        raise SystemExit("Recovery incomplete; training disabled")
     if not result["complete"]:
         output(state="continue")
         return

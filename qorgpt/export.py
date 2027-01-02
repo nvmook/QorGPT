@@ -110,7 +110,13 @@ def build_llama(root):
     if not src.exists():
         run("git", "clone", "--depth", "1", "--branch", LLAMA_REF,
             "https://github.com/ggml-org/llama.cpp", src)
-    run(sys.executable, "-m", "pip", "install", "-q", src / "gguf-py")
+    # Use the Python package from the same checkout as the binaries.
+    # pip here can replace NumPy after torch has already imported it.
+    sys.path.insert(0, str((src / "gguf-py").resolve()))
+    import numpy.typing  # noqa: F401
+    import gguf
+    if not hasattr(gguf, "GGUFWriter"):
+        raise ImportError("gguf-py lacks GGUFWriter")
     bins = build / "bin"
     if not (bins / "llama-server").exists() or not (bins / "llama-quantize").exists():
         run("cmake", "-S", src, "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DGGML_CUDA=OFF")
