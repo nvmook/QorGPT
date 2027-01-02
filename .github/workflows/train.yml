@@ -51,12 +51,12 @@ on:
         required: true
         default: "1"
       command:
-        description: "start = обучить, watch = ждать Kaggle kernel, benchmark = перемерить релиз"
+        description: "recover = экспорт и бенчи из указанной сессии Kaggle GPU без обучения"
         type: choice
-        options: [start, watch, benchmark, benchmark-watch]
+        options: [start, watch, benchmark, benchmark-watch, recover, recover-watch]
         default: start
       token:
-        description: "ID запуска, оставить пустым. Не вводите HF_TOKEN"
+        description: "Для recover — исходный RUN_TOKEN вида run123. Иначе оставить пустым. Не вводите HF_TOKEN"
         required: false
         default: ""
 permissions:
@@ -117,7 +117,7 @@ jobs:
         if: inputs.platform == 'kaggle'
         env:
           KAGGLE_JSON: ${{ secrets.KAGGLE_JSON }}
-          HF_TOKEN: ${{ (inputs.command == 'start' || inputs.command == 'benchmark') && secrets.HF_TOKEN || '' }}
+          HF_TOKEN: ${{ (inputs.command == 'recover' || inputs.command == 'start' || inputs.command == 'benchmark') && secrets.HF_TOKEN || '' }}
           COMMAND: ${{ inputs.command }}
         run: |
           python scripts/kaggle_remote.py "$COMMAND" --platform kaggle --tpu-model "$TPU_MODEL" \
@@ -138,14 +138,15 @@ jobs:
         if: steps.kaggle.outputs.state == 'waiting'
         env:
           GH_TOKEN: ${{ github.token }}
-          NEXT: ${{ startsWith(inputs.command, 'benchmark') && 'benchmark-watch' || 'watch' }}
+          WATCH_TOKEN: ${{ steps.kaggle.outputs.recovery_token || env.RUN_TOKEN }}
+          NEXT: ${{ startsWith(inputs.command, 'recover') && 'recover-watch' || startsWith(inputs.command, 'benchmark') && 'benchmark-watch' || 'watch' }}
         run: |
           gh workflow run train.yml --ref "$GITHUB_REF_NAME" \
             -f model="$QORGPT_MODEL_NAME" -f version="$QORGPT_MODEL_VERSION" \
             -f release_type="$QORGPT_RELEASE_TYPE" -f mode="$MODE" \
             -f platform=kaggle -f accelerator="$ACCELERATOR" -f tpu_model="$TPU_MODEL" \
             -f previous_platform="$PREVIOUS_PLATFORM" -f previous="$PREVIOUS" \
-            -f command="$NEXT" -f session="$SESSION" -f token="$RUN_TOKEN"
+            -f command="$NEXT" -f session="$SESSION" -f token="$WATCH_TOKEN"
       - name: Start next Kaggle session
         if: steps.kaggle.outputs.state == 'continue'
         env:
