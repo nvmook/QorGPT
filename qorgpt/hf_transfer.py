@@ -27,8 +27,15 @@ def _logs(ref, seconds=15):
 def _wait_key(ref, handle, kaggle, deadline):
     pattern = re.compile(r"QORGPT_HF_KEY " + re.escape(handle) + r" ([0-9a-f]{64})\b")
     running_since = None
+    previous = None
     while time.monotonic() < deadline:
         code, status = kaggle("kernels", "status", ref)
+        # Only log known state names, never the handoff or raw CLI/log data.
+        match = re.search(r"\b(queued|running|complete|error|cancelled|canceled)\b", status, re.I)
+        state = "STATUS_UNAVAILABLE" if code else (match[1].upper() if match else "UNKNOWN")
+        if state != previous:
+            print(f"[Kaggle] {ref} · {state} (HF Hub)", flush=True)
+            previous = state
         if not code and "queued" in status.lower():
             time.sleep(20)
             continue
